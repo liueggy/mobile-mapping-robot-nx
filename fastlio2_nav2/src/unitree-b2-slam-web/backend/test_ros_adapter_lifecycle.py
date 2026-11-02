@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from models import FeedbackStatus, NavigationConfig, RelocalizationConfig, SystemState
 import ros_adapter
+from diagnostics import original_notice
 from ros_adapter import ROS2Adapter  # 测试 Web 后端 ROS 适配层的生命周期保护。
 
 
@@ -71,7 +72,7 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
         feedback = adapter.start_relocalization("seq", RelocalizationConfig())
 
         self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
-        self.assertIn("/localizer/localizer_node", feedback.notice)
+        self.assertIn("/localizer/localizer_node", original_notice(feedback))
 
     def test_start_navigation_rejects_existing_external_topo_nav_node(self):
         adapter = self._adapter_with_graph([("topo_nav_node", "/")])
@@ -79,7 +80,7 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
         feedback = adapter.start_navigation("seq", NavigationConfig(map_path=str(Path("/tmp/map.pcd"))))
 
         self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
-        self.assertIn("/topo_nav_node", feedback.notice)
+        self.assertIn("/topo_nav_node", original_notice(feedback))
 
     def test_shutdown_stops_owned_launches_once_and_cancels_goal(self):
         adapter = self._adapter_with_graph([])
@@ -170,9 +171,9 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
             map_file.close()
 
         self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
-        self.assertIn("Relocalization request rejected", feedback.notice)
-        self.assertIn("current=4 required=10", feedback.notice)
-        self.assertNotIn("Relocalization request sent", feedback.notice)
+        self.assertIn("Relocalization request rejected", original_notice(feedback))
+        self.assertIn("current=4 required=10", original_notice(feedback))
+        self.assertNotIn("Relocalization request sent", original_notice(feedback))
 
     def test_bridge_motion_control_updates_adapter_state(self):
         adapter = self._adapter_with_graph([])
@@ -192,6 +193,159 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
         self.assertFalse(requests[0].data)
         self.assertTrue(requests[1].data)
         self.assertTrue(adapter.bridge_motion_enabled)
+
+
+    def _c50c_gate_adapter(self):
+        from motion_gate_state import MotionGateState
+        adapter = self._adapter_with_graph([])
+        adapter.motion_backend = "c50c"
+        adapter.bridge_motion_service_name = "/c50c/set_motion_enabled"
+        adapter.bridge_motion_enable_client = object()
+        adapter.motion_gate_state = MotionGateState()
+        adapter.bridge_motion_enabled = None
+        return adapter
+
+    def test_c50c_gate_requires_matching_state_readback(self):
+        import json
+        adapter = self._c50c_gate_adapter()
+        state = {"instance": "a"*32, "generation": 0, "enabled": False, "ready": True}
+        adapter.motion_gate_state.update(json.dumps(state))
+        calls = []
+        def service(client, request, service_name, timeout_sec):
+            calls.append((service_name, request.data))
+            state["generation"] += 1
+            state["enabled"] = request.data
+            adapter.motion_gate_state.update(json.dumps(state))
+            return SimpleNamespace(success=True, message=json.dumps(state))
+        adapter._call_service = service
+        self.assertEqual(adapter.set_bridge_motion_enabled("run", True).feedback, FeedbackStatus.SUCCESS)
+        self.assertTrue(adapter._observed_bridge_motion_enabled())
+        self.assertEqual(adapter.set_bridge_motion_enabled("stop", False).feedback, FeedbackStatus.SUCCESS)
+        self.assertFalse(adapter._observed_bridge_motion_enabled())
+        self.assertEqual(calls, [("/c50c/set_motion_enabled", True), ("/c50c/set_motion_enabled", False)])
+
+    def test_unknown_c50c_state_refuses_enable_and_requests_inhibit(self):
+        adapter = self._c50c_gate_adapter()
+        calls = []
+        adapter._call_service = lambda client, request, service, timeout_sec: (
+            calls.append(request.data) or SimpleNamespace(success=True, message="{}"))
+        feedback = adapter.set_bridge_motion_enabled("run", True)
+        self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
+        self.assertEqual(calls, [False])
+        self.assertIsNone(adapter._observed_bridge_motion_enabled())
+
+    def test_c50c_enable_reply_timeout_requests_inhibit(self):
+        import json
+        adapter = self._c50c_gate_adapter()
+        adapter.motion_gate_state.update(json.dumps(
+            {"instance":"a"*32,"generation":0,"enabled":False,"ready":True}))
+        calls = []
+        def service(client, request, service_name, timeout_sec):
+            calls.append(request.data)
+            if request.data:
+                raise TimeoutError("lost acknowledgement")
+            return SimpleNamespace(success=True, message="{}")
+        adapter._call_service = service
+        self.assertEqual(adapter.set_bridge_motion_enabled("run", True).feedback, FeedbackStatus.FAILURE)
+        self.assertEqual(calls, [True, False])
+
+    def test_c50c_stop_is_allowed_even_when_state_unknown(self):
+        import json
+        adapter = self._c50c_gate_adapter()
+        def service(client, request, service_name, timeout_sec):
+            self.assertFalse(request.data)
+            state={"instance":"a"*32,"generation":1,"enabled":False,"ready":True}
+            adapter.motion_gate_state.update(json.dumps(state))
+            return SimpleNamespace(success=True,message=json.dumps(state))
+        adapter._call_service=service
+        self.assertEqual(adapter.set_bridge_motion_enabled("stop",False).feedback,FeedbackStatus.SUCCESS)
+
+    def test_c50c_unobserved_enable_ack_is_failure_and_inhibits_again(self):
+        import json
+        adapter=self._c50c_gate_adapter()
+        state={"instance":"a"*32,"generation":0,"enabled":False,"ready":True}
+        adapter.motion_gate_state.update(json.dumps(state))
+        calls=[]
+        def service(client,request,service_name,timeout_sec):
+            calls.append(request.data)
+            ack=dict(state,generation=len(calls),enabled=request.data)
+            return SimpleNamespace(success=True,message=json.dumps(ack))
+        adapter._call_service=service
+        self.assertEqual(adapter.set_bridge_motion_enabled("run",True).feedback,FeedbackStatus.FAILURE)
+        self.assertEqual(calls,[True,False])
+
+
+    def test_feedback_is_chinese_with_raw_evidence_and_trace(self):
+        adapter=self._adapter_with_graph([])
+        feedback=adapter._create_feedback("request-1",False,
+            "Relocalization request rejected: current=4 required=10")
+        self.assertIn("重定位请求被拒绝",feedback.notice)
+        detail=feedback.details["diagnostic"]
+        self.assertEqual(detail["code"],"RELOCALIZATION_REJECTED")
+        self.assertTrue(detail["trace_id"].startswith("NX-"))
+        self.assertIn("current=4 required=10",detail["original_notice"])
+
+    def test_archive_safety_does_not_leave_old_live_fault(self):
+        import time
+        adapter=self._adapter_with_graph([])
+        adapter.safety_accepting=True
+        adapter.safety_received_at=time.monotonic()
+        adapter.navigation_safety={"state":"FAULT_LOCKED","reason":"old"}
+        adapter.latest_safety_event={"event_id":2}
+        self.assertIsNotNone(adapter._current_safety())
+        adapter._archive_safety()
+        self.assertIsNone(adapter._current_safety())
+        self.assertFalse(adapter.safety_accepting)
+        self.assertEqual(adapter.last_safety_record["status"]["reason"],"old")
+        self.assertFalse(adapter.last_safety_record["is_live"])
+        adapter._safety_status_callback(object())
+        self.assertIsNone(adapter.navigation_safety)
+
+    def test_stale_safety_is_not_current(self):
+        import time
+        adapter=self._adapter_with_graph([])
+        adapter.safety_accepting=True
+        adapter.safety_received_at=time.monotonic()-3
+        adapter.navigation_safety={"state":"NORMAL"}
+        self.assertIsNone(adapter._current_safety())
+
+    def test_diff_car_refuses_unitree_execution_backend(self):
+        adapter=self._adapter_with_graph([])
+        adapter.motion_backend="unitree"
+        feedback=adapter.start_navigation("seq",NavigationConfig())
+        self.assertEqual(feedback.feedback,FeedbackStatus.FAILURE)
+        self.assertIn("必须使用 C50C",feedback.notice)
+
+    def test_safety_timeout_translation_does_not_claim_actual_jump(self):
+        from diagnostics import explain_safety
+        result=explain_safety("SAFETY_LOCALIZATION_DISCONTINUITY",
+            "SAFETY_STOPPED_TF_FAULT | STOPPED_TF_OBSERVATION_TIMEOUT")
+        self.assertEqual(result["title"],"停车观察超时")
+        self.assertIn("不等同于实际位姿跳变",result["hint"])
+
+
+    def test_diagnostic_log_is_persistent_and_retains_trace(self):
+        import json
+        import tempfile
+        from diagnostics import diagnostic_logger
+        with tempfile.TemporaryDirectory() as directory:
+            adapter=self._adapter_with_graph([])
+            adapter.diagnostic_logger=diagnostic_logger(directory)
+            feedback=adapter._create_feedback("seq",False,"raw unexpected cause")
+            lines=(Path(directory)/"diagnostics.jsonl").read_text().splitlines()
+            record=json.loads(lines[-1])
+            self.assertEqual(record["trace_id"],feedback.details["diagnostic"]["trace_id"])
+            self.assertEqual(record["original_notice"],"raw unexpected cause")
+
+    def test_operation_context_names_actual_requested_profile_files(self):
+        adapter=self._adapter_with_graph([])
+        adapter.last_map_name="test1"
+        adapter._set_operation_context("navigation","diff_car","/tmp/nav.log",
+                                      topo="topo_nav_diff_car.yaml")
+        self.assertEqual(adapter.operation_context["profile_label"],"Diff_Car")
+        self.assertEqual(adapter.operation_context["profile_source"],"launch_request")
+        self.assertEqual(adapter.operation_context["config_files"]["topo"],"topo_nav_diff_car.yaml")
+        self.assertTrue(adapter.safety_accepting)
 
 
 if __name__ == "__main__":  # 允许直接运行本测试文件。

@@ -1,3 +1,5 @@
+import DiagnosticDetails from '../DiagnosticDetails';
+import { DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES, profileLabel } from '../../utils/diagnostics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -89,8 +91,8 @@ export default function MappingTab({ active = true }: MappingTabProps) {
   const [saveRoot, setSaveRoot] = useState('');
   const [savePatches, setSavePatches] = useState(true);
   const [useLio, setUseLio] = useState(true);
-  const profiles = ["g1", "go2", "a2"];
-  const [robotProfile, setRobotProfile] = useState<string>("g1");
+  const profiles = ROBOT_PROFILES.map((item) => item.value);
+  const [robotProfile, setRobotProfile] = useState<string>(DEFAULT_ROBOT_PROFILE);
   const mappingDetails = feedback?.details as MappingFeedbackDetails | undefined;
 
   const selectedMap = useMemo(
@@ -282,6 +284,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
       {feedback && (
         <Alert severity={feedback.feedback === 1 ? 'success' : 'warning'} sx={{ mb: 2 }}>
           {feedback.notice}
+          <DiagnosticDetails feedback={feedback} />
         </Alert>
       )}
       {liveView.error && mappingRunning && (
@@ -496,7 +499,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               onChange={(event) => setRobotProfile(event.target.value)}
             >
               {profiles.map((profile) => (
-                <MenuItem key={profile} value={profile}>{profile}</MenuItem>
+                <MenuItem key={profile} value={profile}>{profileLabel(profile)}</MenuItem>
               ))}
             </Select>
           </FormControl>

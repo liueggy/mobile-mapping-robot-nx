@@ -1,3 +1,5 @@
+import DiagnosticDetails from '../DiagnosticDetails';
+import { DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES, profileLabel, stateLabel, evidenceLabel } from '../../utils/diagnostics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -67,11 +69,7 @@ function safetySeverity(state?: string): 'success' | 'info' | 'warning' | 'error
   return 'info';
 }
 
-const ROBOT_PROFILES = [
-  { value: 'g1', label: 'G1' },
-  { value: 'go2', label: 'Go2' },
-  { value: 'a2', label: 'A2' },
-];
+
 
 interface NavigationTabProps {
   active?: boolean;
@@ -83,7 +81,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   const [maps, setMaps] = useState<MapInfo[]>([]);
   const [selectedMapName, setSelectedMapName] = useState('');
   const [previewCloud, setPreviewCloud] = useState<VizCloud | null>(null);
-  const [robotProfile, setRobotProfile] = useState('g1');
+  const [robotProfile, setRobotProfile] = useState(DEFAULT_ROBOT_PROFILE);
   const [selectedPose, setSelectedPose] = useState<RelocalizationPose | null>(null);
   const [relocalizationMode, setRelocalizationMode] = useState(false);
   const [localizerMode, setLocalizerMode] = useState<'managed' | 'external'>('managed');
@@ -118,12 +116,10 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     if (status.localizer_mode === 'managed' || status.localizer_mode === 'external') {
       setLocalizerMode(status.localizer_mode);
     }
-    const backendNavigationStarted = Boolean(
-      status.navigation_running
-      || status.state === SystemState.NAVIGATION_NODE_OPEN
-      || status.state === SystemState.NAVIGATION
-      || status.state === SystemState.LOCALIZATION_COMPLETE
-    );
+    const backendNavigationStarted = status.navigation_running !== undefined
+      ? status.navigation_running
+      : Boolean(status.state === SystemState.NAVIGATION_NODE_OPEN || status.state === SystemState.NAVIGATION);
+    if (status.active_robot_profile) { setRobotProfile(status.active_robot_profile); }
     setNavigationStarted(backendNavigationStarted);
     const locked = Boolean(status.localization_locked);
     setRelocalizationLocked(locked);
@@ -480,7 +476,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
             color="error"
             startIcon={<StopCircleIcon />}
             onClick={handleStopBridgeMotion}
-            disabled={loading || bridgeMotionEnabled !== true}
+            disabled={loading}
           >
             停止速度
           </Button>
@@ -489,6 +485,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           </Button>
         </Stack>
       </Stack>
+
+      <Alert severity="info" sx={{ mb: 2 }}>
+        停止速度只锁住所选底盘输出，不取消导航任务；恢复后新的导航指令可能立即使车运动。
+        它不替代物理急停，也不控制蓝牙。状态未知时禁止恢复，但仍可请求停止。
+      </Alert>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
         <ToggleButtonGroup
@@ -504,9 +505,9 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           <ToggleButton value="external">连接终端定位</ToggleButton>
         </ToggleButtonGroup>
         <FormControl size="small" sx={{ minWidth: 160 }}>
-          <InputLabel>机器人 Profile</InputLabel>
+          <InputLabel>机器人配置</InputLabel>
           <Select
-            label="机器人 Profile"
+            label="机器人配置"
             value={robotProfile}
             onChange={(event) => setRobotProfile(event.target.value)}
             disabled={loading || navigationStarted}
@@ -532,12 +533,13 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           sx={{ mb: 2 }}
         >
           {feedback.notice}
+          <DiagnosticDetails feedback={feedback} />
         </Alert>
       )}
       {navigationStatus && navigationStatus.state !== 'idle' && (
         <Alert severity={navigationStatus.active ? 'info' : 'success'} sx={{ mb: 2 }}>
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
-            <Chip size="small" label={navigationStatus.state} />
+            <Chip size="small" label={stateLabel(navigationStatus.state)} />
             {navigationStatus.current_node && <Chip size="small" variant="outlined" label={`当前 ${navigationStatus.current_node}`} />}
             {navigationStatus.target_node && <Chip size="small" variant="outlined" label={`目标 ${navigationStatus.target_node}`} />}
             {typeof navigationStatus.distance_remaining === 'number' && (
@@ -549,27 +551,67 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           </Stack>
         </Alert>
       )}
+      {navigationStatus?.message && navigationStatus.state !== 'idle' && (
+        <Typography variant="body2" sx={{ mb: 2, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          执行详情：{navigationStatus.message}
+          {navigationStatus.diagnostic?.hint && <span> · 排查建议：{navigationStatus.diagnostic.hint}</span>}
+          {navigationStatus.original_message && navigationStatus.original_message !== navigationStatus.message
+            && <span style={{ display: 'block' }}>原始信息：{navigationStatus.original_message}</span>}
+        </Typography>
+      )}
+      {backendStatus?.operation_context && (
+        <Alert severity={backendStatus.active_robot_profile ? 'info' : 'warning'} sx={{ mb: 2 }}>
+          启动记录配置：{profileLabel(backendStatus.operation_context.robot_profile)}
+          {' · 会话 ' + backendStatus.operation_context.session_id}
+          {!backendStatus.active_robot_profile && ' · 当前相关进程未运行'}
+          <Typography variant="caption" component="div">
+            配置来源为启动请求，不替代ROS实际参数核验。日志：{backendStatus.operation_context.log_path || '尚未生成'}
+          </Typography>
+          <details><summary>配置文件</summary>
+            <Typography component="pre" variant="caption" sx={{ whiteSpace: 'pre-wrap' }}>
+              {JSON.stringify(backendStatus.operation_context.config_files, null, 2)}
+            </Typography>
+          </details>
+          {backendStatus.active_robot_profile && robotProfile !== backendStatus.active_robot_profile
+            && <Typography variant="body2">当前选择尚未应用，正在运行的是 {profileLabel(backendStatus.active_robot_profile)}。</Typography>}
+        </Alert>
+      )}
+      {backendStatus?.safety_data_state === 'stale' && (
+        <Alert severity="warning" sx={{ mb: 2 }}>安全状态数据已过期，不能当作当前正常或当前硬锁；请检查安全节点和数据更新。</Alert>
+      )}
+      {backendStatus?.last_safety_record?.status && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          <details><summary>上次任务故障／安全记录（历史，不代表当前实时状态）</summary>
+            <Typography variant="body2">{backendStatus.last_safety_record.status.fault_code || '无故障码'}</Typography>
+            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{backendStatus.last_safety_record.status.reason}</Typography>
+          </details>
+        </Alert>
+      )}
       {navigationSafety && (
         <Alert severity={safetySeverity(navigationSafety.state)} sx={{ mb: 2 }}>
           <Stack spacing={1}>
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
-              <Chip size="small" label={`安全状态 ${navigationSafety.state}`} />
-              <Chip size="small" variant="outlined" label={`phase ${navigationSafety.phase}`} />
-              <Chip size="small" variant="outlined" label={`route ${navigationSafety.route_id}`} />
-              <Chip size="small" variant="outlined" label={`segment ${navigationSafety.segment_index}`} />
+              <Chip size="small" label={`安全状态：${stateLabel(navigationSafety.state)}`} />
+              <Chip size="small" variant="outlined" label={`阶段：${stateLabel(navigationSafety.phase)}`} />
+              <Chip size="small" variant="outlined" label={`路径 ${navigationSafety.route_id}`} />
+              <Chip size="small" variant="outlined" label={`路段 ${navigationSafety.segment_index}`} />
+              {navigationSafety.diagnostic?.title && <Chip size="small" label={navigationSafety.diagnostic.title} />}
               {navigationSafety.fault_code && (
                 <Chip size="small" color="error" label={navigationSafety.fault_code} />
               )}
             </Stack>
             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
               {(['Q', 'C', 'G', 'P', 'O', 'H'] as const).map((key) => (
-                <Chip key={key} size="small" variant="outlined" label={`${key} ${navigationSafety.evidence[key]}`} />
+                <Chip key={key} size="small" variant="outlined" label={`${evidenceLabel[key]}：${stateLabel(navigationSafety.evidence[key])}`} />
               ))}
             </Stack>
+            {navigationSafety.diagnostic?.hint && <Typography variant="body2">
+              排查建议：{navigationSafety.diagnostic.hint}
+            </Typography>}
             {(navigationSafety.reason || latestSafetyEvent) && (
               <Typography variant="caption" color="text.secondary">
-                {navigationSafety.reason || '无 safety reason'}
-                {latestSafetyEvent ? ` event=${latestSafetyEvent.event_id}` : ''}
+                {navigationSafety.reason || '暂无具体原因'}
+                {latestSafetyEvent ? ` · 事件编号 ${latestSafetyEvent.event_id}` : ''}
               </Typography>
             )}
           </Stack>

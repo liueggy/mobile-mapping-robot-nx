@@ -38,6 +38,8 @@ export interface Edge {
 }
 
 export interface NavigationStatus {
+  original_message?: string;
+  diagnostic?: { code: string; message: string; hint: string };
   active: boolean;
   state: string;
   goal_node?: string | null;
@@ -66,6 +68,7 @@ export interface SafetyEvidenceStates {
 }
 
 export interface NavigationSafetyStatus {
+  diagnostic?: { code: string; title: string; hint: string; raw_reason: string };
   event_id: number;
   route_id: number;
   segment_index: number;
@@ -121,6 +124,10 @@ export interface VisualizationHealth {
 }
 
 export interface SystemStatus {
+  active_robot_profile?: string | null;
+  safety_data_state?: 'live' | 'stale' | 'not_received';
+  last_safety_record?: { status: NavigationSafetyStatus; event?: SafetyEvent | null } | null;
+  operation_context?: { session_id: string; operation: string; robot_profile: string; profile_label: string; profile_source: string; log_path?: string | null; config_files: Record<string, string> } | null;
   state: number;
   state_name: string;
   node_count: number;

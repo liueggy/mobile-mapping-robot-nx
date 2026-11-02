@@ -5,6 +5,10 @@ import atexit
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+import uuid
 from models import (
     Node, Edge, PoseInput, NavigationTarget, NavigationTargets,
     WaypointsFile, Feedback, NavigationTask, CurrentPosition, TopologyMap,
@@ -22,6 +26,33 @@ app = FastAPI(
     description="Web API for controlling Unitree B2 SLAM and Navigation",
     version="1.0.0"
 )
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(request, exc):
+    trace = "NX-" + uuid.uuid4().hex[:12]
+    errors = exc.errors()
+    diagnostic = {"code": "REQUEST_VALIDATION_FAILED", "trace_id": trace,
+                  "message": "请求参数不符合要求，请检查字段、范围和单位。",
+                  "hint": "按original_detail中的字段路径核对输入。"}
+    ros_backend._record_diagnostic("request_validation_failed", {
+        **diagnostic, "path": request.url.path, "original_detail": errors})
+    return JSONResponse(status_code=422, content={
+        "detail": diagnostic["message"], "diagnostic": diagnostic,
+        "original_detail": json.loads(json.dumps(errors, default=str))})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request, exc):
+    trace = "NX-" + uuid.uuid4().hex[:12]
+    diagnostic = {"code": f"HTTP_{exc.status_code}", "trace_id": trace,
+                  "message": "请求未完成，请查看原始原因与对应日志。",
+                  "hint": "核对操作顺序、资源路径和服务状态。"}
+    ros_backend._record_diagnostic("http_error", {
+        **diagnostic, "path": request.url.path, "original_detail": exc.detail})
+    return JSONResponse(status_code=exc.status_code, content={
+        "detail": diagnostic["message"], "diagnostic": diagnostic,
+        "original_detail": exc.detail}, headers=exc.headers)
+
 
 # CORS 配置
 app.add_middleware(
@@ -252,14 +283,14 @@ async def stop_all():
 
 @app.post("/api/bridge/stop", response_model=Feedback, tags=["Bridge"])
 async def stop_bridge_motion():
-    """停止速度桥的 Unitree 速度输出，不取消导航或其他 ROS 节点。"""
+    """禁止所选底盘桥的最终速度输出，不取消导航任务。"""
     seq = ros_backend._generate_seq()
     return ros_backend.set_bridge_motion_enabled(seq, False)
 
 
 @app.post("/api/bridge/run", response_model=Feedback, tags=["Bridge"])
 async def run_bridge_motion():
-    """恢复速度桥的 Unitree 速度输出。"""
+    """解除所选底盘速度输出禁止；新的导航指令可能立即使车运动。"""
     seq = ros_backend._generate_seq()
     return ros_backend.set_bridge_motion_enabled(seq, True)
 

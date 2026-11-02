@@ -4,6 +4,8 @@ import os
 import re
 import threading
 import time
+import uuid
+from contextlib import nullcontext
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +51,8 @@ from models import (
 )
 from mapping_process import MappingLaunchConfig, MappingProcessManager
 from navigation_goal_guard import goal_is_active
+from motion_gate_state import MotionGateState
+from diagnostics import explain_notice, explain_safety, diagnostic_logger
 from relocalization_process import RelocalizationLaunchConfig, RelocalizationProcessManager
 from navigation_process import NavigationLaunchConfig, NavigationProcessManager
 from frontend_visualization import FrontendVisualizationBridge
@@ -169,11 +173,25 @@ class ROS2Adapter:
 
         # 拓扑导航 safety runtime 状态与事件，用于 Web 展示和故障分类。
         self.navigation_safety: Optional[dict] = None
+        self.safety_session_lock = threading.RLock()
+        self.safety_accepting = False
+        self.safety_received_at = None
+        self.safety_session_started_at = None
+        self.last_safety_record = None
+        self.operation_context = None
+        self.active_robot_profile = None
         self.latest_safety_event: Optional[dict] = None
         self.latest_localization_quality: Optional[dict] = None
         self.localization_quality_history = deque(maxlen=64)
         self.localization_quality_lock = threading.Lock()
         self.bridge_motion_enabled: Optional[bool] = None
+        self.motion_backend = os.environ.get("SLAM_WEB_MOTION_BACKEND", "c50c").strip()
+        if self.motion_backend not in ("c50c", "unitree"):
+            raise ValueError("SLAM_WEB_MOTION_BACKEND must be c50c or unitree")
+        self.motion_gate_state = MotionGateState()
+        if self.motion_backend == "c50c":
+            self.motion_gate_subscription = self.node.create_subscription(
+                String, "/c50c/motion_state", self._motion_gate_callback, 10)
         self.safety_status_sub = self.node.create_subscription(
             NavigationSafetyStatus,
             "/topo_nav/safety_status",
@@ -238,7 +256,9 @@ class ROS2Adapter:
         self.source_root = source_root
         workspace_setup = Path(os.getenv("UNITREE_SLAM_WS_SETUP", str(source_root.parent / "install" / "setup.bash")))
         ros_setup = Path(os.getenv("UNITREE_ROS_SETUP", str(_default_ros_setup())))
-        log_dir = Path(os.getenv("UNITREE_SLAM_LOG_DIR", "/tmp/unitree-b2-slam-web"))
+        log_dir = Path(os.getenv(
+            "UNITREE_SLAM_LOG_DIR", str(Path.home() / "nav_logs" / "operations")))
+        self.diagnostic_logger = diagnostic_logger(log_dir)
         self.mapping_manager = MappingProcessManager(
             source_root=source_root,
             workspace_setup=workspace_setup,
@@ -275,11 +295,12 @@ class ROS2Adapter:
         # 自定义拓扑导航运行时服务：发目标前同步最新 topology.json。
         self.topo_set_topology_client = self.node.create_client(SetTopologyFile, "/topo_nav/set_topology_file")
 
-        # 速度桥只控制最终 Unitree 输出，不修改 /cmd_vel 或导航状态。
+        # Server-side backend selection; never accepted from browser/profile input.
+        self.bridge_motion_service_name = (
+            "/c50c/set_motion_enabled" if self.motion_backend == "c50c"
+            else "/cmd_vel_bridge/set_motion_enabled")
         self.bridge_motion_enable_client = self.node.create_client(
-            SetBool,
-            "/cmd_vel_bridge/set_motion_enabled",
-        )
+            SetBool, self.bridge_motion_service_name)
 
         # 前端可视化桥：订阅 FAST-LIO 的 odom/path/viz 点云并提供 HTTP 轮询数据。
         self.frontend_viz = FrontendVisualizationBridge(self.node, tf_buffer=self.tf_buffer)
@@ -304,16 +325,74 @@ class ROS2Adapter:
         前端已经按照 Feedback 类型来解析。
         record=False 用于纯状态轮询（如重定位“仍在对齐”），避免刷爆 feedback_history。
         """
+        explanation = explain_notice(success, notice)
+        trace_id = "NX-" + uuid.uuid4().hex[:12]
+        payload = dict(details or {})
+        explanation.update(trace_id=trace_id, original_notice=str(notice),
+                           operation_context=getattr(self, "operation_context", None))
+        payload.update(original_notice=str(notice), diagnostic=explanation)
+        localized_notice = explanation["message"]
+        if not success:
+            localized_notice += f"（诊断编号：{trace_id}）"
         feedback = Feedback(
             index=seq,
             feedback=FeedbackStatus.SUCCESS if success else FeedbackStatus.FAILURE,
             state=int(self.state),
-            notice=notice,
-            details=details,
+            notice=localized_notice,
+            details=payload,
         )
+        if record:
+            self._record_diagnostic("feedback", {
+                "success": bool(success), "index": seq, **explanation})
         if record:
             self.feedback_history.append(feedback)
         return feedback
+
+    def _record_diagnostic(self, kind, data):
+        logger = getattr(self, "diagnostic_logger", None)
+        if logger is not None:
+            logger.info(json.dumps({"time": datetime.now().isoformat(),
+                                    "kind": kind, **data}, ensure_ascii=False, default=str))
+
+    def _archive_safety(self):
+        with getattr(self, "safety_session_lock", nullcontext()):
+            self.safety_accepting = False
+            current = getattr(self, "navigation_safety", None)
+            if current is not None:
+                self.last_safety_record = {
+                    "status": current,
+                    "event": getattr(self, "latest_safety_event", None),
+                    "operation_context": getattr(self, "operation_context", None),
+                    "archived_at": datetime.now().isoformat(),
+                    "is_live": False}
+            self.navigation_safety = None
+            self.latest_safety_event = None
+            self.safety_received_at = None
+
+    def _set_operation_context(self, operation, profile, log_path=None, **files):
+        self._archive_safety()
+        self.active_robot_profile = profile
+        self.operation_context = {
+            "session_id": uuid.uuid4().hex[:12], "operation": operation,
+            "robot_profile": profile,
+            "profile_label": "Diff_Car" if profile == "diff_car" else profile,
+            "profile_source": "launch_request",
+            "map_name": getattr(self, "last_map_name", None),
+            "log_path": str(log_path) if log_path else None,
+            "config_files": files,
+        }
+        if operation == "navigation":
+            self.safety_session_started_at = time.monotonic()
+            self.safety_accepting = True
+        self._record_diagnostic("operation_started", self.operation_context)
+
+    def _current_safety(self):
+        with getattr(self, "safety_session_lock", nullcontext()):
+            stamp = getattr(self, "safety_received_at", None)
+            if (not getattr(self, "safety_accepting", False) or stamp is None
+                    or time.monotonic() - stamp > 2.5):
+                return None
+            return getattr(self, "navigation_safety", None)
 
     @staticmethod
     def _model_to_dict(model) -> dict:
@@ -345,8 +424,17 @@ class ROS2Adapter:
     def _set_navigation_status(self, **updates) -> None:
         status = dict(getattr(self, "navigation_status", None) or self._empty_navigation_status())
         status.update(updates)
+        raw_message = updates.get("message")
+        if raw_message:
+            explanation = explain_notice(False, str(raw_message))
+            status["original_message"] = str(raw_message)
+            status["message"] = explanation["message"]
+            status["diagnostic"] = explanation
         status["updated_at"] = datetime.now().isoformat()
         self.navigation_status = status
+        if raw_message and (not status.get("active", False) or "SAFETY_" in str(raw_message)):
+            self._record_diagnostic("navigation_status", {
+                "status": status, "operation_context": getattr(self, "operation_context", None)})
 
     @staticmethod
     def _navigation_failure_state_from_message(message: str) -> str:
@@ -432,11 +520,26 @@ class ROS2Adapter:
         }
 
     def _safety_status_callback(self, msg) -> None:
-        self.navigation_safety = self._safety_status_to_dict(msg)
+        with getattr(self, "safety_session_lock", nullcontext()):
+            if not getattr(self, "safety_accepting", False):
+                return
+            state = self._safety_status_to_dict(msg)
+            state["diagnostic"] = explain_safety(state.get("fault_code", ""), state.get("reason", ""))
+            self.navigation_safety = state
+            self.safety_received_at = time.monotonic()
 
     def _safety_event_callback(self, msg) -> None:
-        self.latest_safety_event = self._safety_event_to_dict(msg)
-        self.navigation_safety = self.latest_safety_event["status"]
+        with getattr(self, "safety_session_lock", nullcontext()):
+            if not getattr(self, "safety_accepting", False):
+                return
+            self.latest_safety_event = self._safety_event_to_dict(msg)
+            state = self.latest_safety_event["status"]
+            state["diagnostic"] = explain_safety(state.get("fault_code", ""), state.get("reason", ""))
+            self.navigation_safety = state
+            self.safety_received_at = time.monotonic()
+            self._record_diagnostic("safety_event", {
+                "operation_context": getattr(self, "operation_context", None),
+                "event": self.latest_safety_event})
 
     def _localization_quality_callback(self, msg) -> None:
         quality = {
@@ -1073,6 +1176,9 @@ class ROS2Adapter:
             self.state = SystemState.ERROR
             return self._create_feedback(seq, False, f"Failed to start mapping launch: {str(e)}")
 
+        self._set_operation_context(
+            "mapping", config.robot_profile, state.log_path,
+            lio=state.config.lio_config_file, pgo=state.config.pgo_config_file)
         self.state = SystemState.MAPPING
         viz = state.viz
         map_path = self._global_map_path(save_dir, state.global_map_name)
@@ -1194,6 +1300,10 @@ class ROS2Adapter:
             self.state = SystemState.ERROR
             return self._create_feedback(seq, False, f"Failed to start relocalization launch: {str(e)}")
 
+        self._set_operation_context(
+            "relocalization", config.robot_profile, state.log_path,
+            lio=f"fastlio_{config.robot_profile}.yaml",
+            localizer=f"localizer_{config.robot_profile}.yaml")
         self.last_map_path = map_path
         self.last_map_dir = map_path.parent
         self.last_map_name = config.map_name or map_path.parent.name
@@ -1580,7 +1690,7 @@ class ROS2Adapter:
         if name in self.nodes:
             return self._create_feedback(seq, False, f"Waypoint '{name}' already exists")
 
-        safety = getattr(self, "navigation_safety", None)
+        safety = self._current_safety()
         if safety is not None:
             if safety.get("state") not in (None, "NORMAL"):
                 return self._create_feedback(
@@ -1607,6 +1717,16 @@ class ROS2Adapter:
                     f"Waypoint localization verification failed: C={evidence.get('C')}",
                     {"safety": safety},
                 )
+
+        quality = getattr(self, "latest_localization_quality", None)
+        if (quality is None or quality.get("mode") != int(LocalizationQuality.MODE_TRACKING)
+                or quality.get("state") != int(LocalizationQuality.STATE_HEALTHY)
+                or not quality.get("accepted", False)
+                or time.monotonic() - quality.get("received_at", 0.0) > 2.5):
+            return self._create_feedback(
+                seq, False, "当前没有新鲜且健康的定位质量，暂不能记录航点。",
+                {"code": "WAYPOINT_QUALITY_NOT_READY",
+                 "hint": "请完成重定位并等待新的TRACKING质量；上次任务的故障仅供历史查看。"})
 
         explicit_connect_from = connect_from.strip() if connect_from else None
         if explicit_connect_from and explicit_connect_from not in self.nodes:
@@ -1953,6 +2073,10 @@ class ROS2Adapter:
         后端通过 unitree_navigation_bringup 启动 localizer/topo nav。
         """
         config = config or NavigationConfig()
+        if (config.robot_profile == "diff_car"
+                and getattr(self, "motion_backend", "c50c") != "c50c"):
+            return self._create_feedback(
+                seq, False, "Diff_Car 必须使用 C50C 运动后端；请检查服务端配置。")
         if self.mapping_manager.current_state() is not None:
             return self._create_feedback(seq, False, "Stop mapping before starting navigation.")
         if self.navigation_manager.current_state() is not None:
@@ -2021,7 +2145,8 @@ class ROS2Adapter:
                 launch_file=self._topo_nav_launch_file_for_profile(config.robot_profile),
                 map_basename=self.map_catalog.map_basename,
                 start_localizer=start_localizer,
-                start_g1_bridge=config.start_g1_bridge,
+                start_g1_bridge=(config.start_g1_bridge and
+                                 getattr(self, "motion_backend", "unitree") == "unitree"),
                 start_scan_clear=config.start_scan_clear,
                 nav2_autostart=config.nav2_autostart,
                 use_rviz=config.use_rviz,
@@ -2044,7 +2169,8 @@ class ROS2Adapter:
         self.active_navigation_map_name = self.selected_map_name
         self.active_navigation_topology_path = topology_path
         self.active_localizer_mode = config.localizer_mode
-        self.bridge_motion_enabled = True if state.config.start_g1_bridge else None
+        if getattr(self, "motion_backend", "unitree") == "unitree":
+            self.bridge_motion_enabled = True if state.config.start_g1_bridge else None
         self._set_navigation_status(
             active=False,
             state="launch_started",
@@ -2056,6 +2182,11 @@ class ROS2Adapter:
             message="Topological navigation launch started; waiting for relocalization lock.",
             planned_nodes=[],
         )
+        self._set_operation_context(
+            "navigation", config.robot_profile, state.log_path,
+            lio=f"fastlio_{config.robot_profile}.yaml",
+            localizer=f"localizer_{config.robot_profile}.yaml",
+            topo=config.topo_nav_params_file or f"topo_nav_{config.robot_profile}.yaml")
         self.state = SystemState.NAVIGATION_NODE_OPEN
         return self._create_feedback(
             seq,
@@ -2093,47 +2224,64 @@ class ROS2Adapter:
             return ["g1", "go2"]
         return sorted(p.stem for p in profiles_dir.glob("*.yaml") if p.is_file())
 
+    def _motion_gate_callback(self, msg):
+        self.motion_gate_state.update(msg.data)
+
+    def _observed_bridge_motion_enabled(self):
+        if getattr(self, "motion_backend", "unitree") != "c50c":
+            return getattr(self, "bridge_motion_enabled", None)
+        state = self.motion_gate_state.observed()
+        return None if state is None else state["enabled"]
+
     def set_bridge_motion_enabled(self, seq: str, enabled: bool) -> Feedback:
-        """
-        停止或恢复速度桥的最终 Unitree 输出。
-        这里只切换 bridge 自己的输出，不取消 action、不停止导航节点。
-        """
+        """Control the selected final output gate; do not cancel navigation goals."""
         request = SetBool.Request()
         request.data = bool(enabled)
+        backend = getattr(self, "motion_backend", "unitree")
+        service_name = getattr(self, "bridge_motion_service_name",
+                               "/cmd_vel_bridge/set_motion_enabled")
+        requested_at = time.monotonic()
         try:
+            # Unknown/stale C50C state must not permit a restore request.
+            if enabled and backend == "c50c" and self.motion_gate_state.observed() is None:
+                raise RuntimeError("C50C motion state is unknown/stale; restore is refused")
             response = self._call_service(
-                self.bridge_motion_enable_client,
-                request,
-                "/cmd_vel_bridge/set_motion_enabled",
-                timeout_sec=2.0,
-            )
-        except Exception as e:
+                self.bridge_motion_enable_client, request, service_name, timeout_sec=2.0)
+            if not response.success:
+                raise RuntimeError(str(response.message))
+            if backend == "c50c":
+                acknowledgement = MotionGateState.decode(response.message)
+                if acknowledgement["enabled"] != bool(enabled):
+                    raise RuntimeError("C50C gate acknowledgement does not match request")
+                deadline = time.monotonic() + 1.5
+                while not self.motion_gate_state.confirms(acknowledgement, requested_at):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("C50C gate status readback timed out or was superseded")
+                    time.sleep(0.02)
+        except Exception as exc:
             self.bridge_motion_enabled = None
+            rollback_notice = ""
+            if enabled and backend == "c50c":
+                # An enable might have executed even when its reply/readback was lost.
+                stop_request = SetBool.Request()
+                stop_request.data = False
+                try:
+                    stopped = self._call_service(
+                        self.bridge_motion_enable_client, stop_request,
+                        service_name, timeout_sec=2.0)
+                    rollback_notice = (
+                        "; inhibit requested again" if stopped.success
+                        else "; inhibit rollback was not confirmed")
+                except Exception:
+                    rollback_notice = "; inhibit rollback was not confirmed"
             return self._create_feedback(
-                seq,
-                False,
-                f"Failed to change bridge motion output: {str(e)}",
-            )
-
-        if not response.success:
-            self.bridge_motion_enabled = None
-            return self._create_feedback(
-                seq,
-                False,
-                str(response.message),
-            )
-
+                seq, False, f"Failed to confirm motion output: {str(exc)}{rollback_notice}")
         self.bridge_motion_enabled = bool(enabled)
         return self._create_feedback(
-            seq,
-            True,
-            (
-                "Bridge motion output enabled"
-                if enabled
-                else "Bridge motion output stopped; zero velocity is being published"
-            ),
-            {"motion_enabled": bool(enabled)},
-        )
+            seq, True,
+            ("Motion output enabled; only fresh commands can move the robot"
+             if enabled else "Motion output inhibited; cached speed cleared"),
+            {"motion_enabled": bool(enabled), "motion_backend": backend})
 
     # ============================================================
     # 复合拓扑与地图热切换
@@ -3210,6 +3358,7 @@ class ROS2Adapter:
         1. 如果有当前拓扑导航 goal，尝试 cancel
         2. 发布 0 速度
         """
+        self._archive_safety()
         composite_lock = getattr(self, "composite_navigation_lock", None)
         if composite_lock is None:
             self.composite_navigation = None
@@ -3292,11 +3441,23 @@ class ROS2Adapter:
             "relocalization_running": self.relocalization_manager.current_state() is not None,
             "navigation_running": self.navigation_manager.current_state() is not None,
             "navigation_backend": "unitree_navigation_bringup",
-            "bridge_motion_enabled": getattr(self, "bridge_motion_enabled", None),
+            "bridge_motion_enabled": self._observed_bridge_motion_enabled(),
+            "motion_backend": getattr(self, "motion_backend", "unitree"),
             "localization_locked": self.state in (SystemState.LOCALIZATION_COMPLETE, SystemState.NAVIGATION),
             "navigation_status": getattr(self, "navigation_status", self._empty_navigation_status()),
-            "navigation_safety": getattr(self, "navigation_safety", None),
-            "latest_safety_event": getattr(self, "latest_safety_event", None),
+            "navigation_safety": self._current_safety(),
+            "latest_safety_event": (getattr(self, "latest_safety_event", None)
+                                    if self._current_safety() is not None else None),
+            "last_safety_record": getattr(self, "last_safety_record", None),
+            "safety_data_state": ("live" if self._current_safety() is not None
+                                  else "stale" if getattr(self, "navigation_safety", None) is not None
+                                  else "not_received"),
+            "operation_context": getattr(self, "operation_context", None),
+            "active_robot_profile": (getattr(self, "active_robot_profile", None)
+                                     if (self.mapping_manager.current_state() is not None
+                                         or self.relocalization_manager.current_state() is not None
+                                         or self.navigation_manager.current_state() is not None)
+                                     else None),
             "latest_localization_quality": getattr(self, "latest_localization_quality", None),
             "composite_navigation": getattr(self, "composite_navigation", None),
             "navigation_visual_session": visual_session,

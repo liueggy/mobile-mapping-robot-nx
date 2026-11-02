@@ -1,3 +1,4 @@
+import { apiError } from '../utils/diagnostics';
 import axios from 'axios';
 import type {
   Feedback,
@@ -36,6 +37,11 @@ const apiClient = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => Promise.reject(apiError(error)),
+);
 
 // ==================== 建图 API ====================
 

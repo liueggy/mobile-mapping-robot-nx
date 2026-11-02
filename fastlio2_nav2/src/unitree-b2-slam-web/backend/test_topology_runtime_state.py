@@ -1,3 +1,4 @@
+import time
 import json
 import tempfile
 import unittest
@@ -6,6 +7,8 @@ from types import SimpleNamespace
 
 from map_catalog import MapCatalog
 from models import Edge, FeedbackStatus, NavigationConfig, SystemState, TopologyMap
+from motion_gate_state import MotionGateState
+from diagnostics import original_notice
 from ros_adapter import ROS2Adapter
 
 
@@ -97,6 +100,13 @@ class TopologyRuntimeStateTest(unittest.TestCase):
         adapter.tasks = {}
         adapter.feedback_history = []
         adapter.state = SystemState.IDLE
+        adapter.motion_backend = "c50c"
+        adapter.motion_gate_state = MotionGateState()
+        adapter.bridge_motion_enabled = None
+        adapter.safety_accepting = True
+        adapter.safety_received_at = time.monotonic()
+        adapter.latest_localization_quality = {
+            "mode": 1, "state": 1, "accepted": True, "received_at": time.monotonic()}
         adapter.selected_map_name = None
         adapter.selected_map_path = None
         adapter.last_map_name = None
@@ -190,7 +200,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
             self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
             self.assertTrue(map_dir.exists())
-            self.assertIn("/topo_nav_node", feedback.notice)
+            self.assertIn("/topo_nav_node", original_notice(feedback))
 
     def test_record_waypoint_rejects_unhealthy_localization_safety(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -215,7 +225,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
             feedback = adapter.record_waypoint("seq", "new_node", map_name="map_a")
 
             self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
-            self.assertIn("safety state=PROTECTIVE_STOP", feedback.notice)
+            self.assertIn("safety state=PROTECTIVE_STOP", original_notice(feedback))
             self.assertNotIn("new_node", adapter.nodes)
 
     def test_start_navigation_rejects_external_localizer_without_stopping_owned_relocalization(self):
@@ -235,7 +245,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
             self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
             self.assertEqual(adapter.relocalization_manager.stop_count, 0)
-            self.assertIn("/localizer/localizer_node", feedback.notice)
+            self.assertIn("/localizer/localizer_node", original_notice(feedback))
 
     def test_start_navigation_attaches_to_exactly_one_external_localizer(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -274,8 +284,8 @@ class TopologyRuntimeStateTest(unittest.TestCase):
             self.assertEqual(feedback.feedback, FeedbackStatus.SUCCESS)
             self.assertEqual(adapter.navigation_manager.started_configs[0].launch_file, "navigation_go2.launch.py")
             self.assertTrue(adapter.navigation_manager.started_configs[0].start_localizer)
-            self.assertTrue(adapter.navigation_manager.started_configs[0].start_g1_bridge)
-            self.assertTrue(adapter.bridge_motion_enabled)
+            self.assertFalse(adapter.navigation_manager.started_configs[0].start_g1_bridge)
+            self.assertIsNone(adapter.bridge_motion_enabled)
 
     def test_external_navigation_uses_bringup_without_localizer(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -293,9 +303,9 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
             self.assertEqual(feedback.feedback, FeedbackStatus.SUCCESS)
             launch_config = adapter.navigation_manager.started_configs[0]
-            self.assertEqual(launch_config.launch_file, "navigation_a2.launch.py")
+            self.assertEqual(launch_config.launch_file, "navigation_diff_car.launch.py")
             self.assertFalse(launch_config.start_localizer)
-            self.assertTrue(launch_config.start_g1_bridge)
+            self.assertFalse(launch_config.start_g1_bridge)
             self.assertEqual(feedback.details["navigation_backend"], "unitree_navigation_bringup")
 
     def test_start_navigation_passes_catalog_map_basename_to_bringup(self):
@@ -332,7 +342,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
             )
 
             self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
-            self.assertIn("External localizer mode requires exactly one", feedback.notice)
+            self.assertIn("External localizer mode requires exactly one", original_notice(feedback))
 
     def test_navigation_feedback_updates_status_payload(self):
         adapter = self._adapter(Path(tempfile.gettempdir()) / "maps")
@@ -373,7 +383,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
         self.assertFalse(status["localization_locked"])
         self.assertEqual(status["navigation_status"]["state"], "localization_lost")
-        self.assertIn("SAFETY_LOCALIZATION_JUMP", status["navigation_status"]["message"])
+        self.assertIn("SAFETY_LOCALIZATION_JUMP", status["navigation_status"]["original_message"])
 
     def test_safety_odom_fault_result_clears_localization_lock(self):
         adapter = self._adapter(Path(tempfile.gettempdir()) / "maps")
@@ -393,7 +403,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
         self.assertFalse(status["localization_locked"])
         self.assertEqual(status["navigation_status"]["state"], "odom_fault")
-        self.assertIn("SAFETY_ODOM_FAULT", status["navigation_status"]["message"])
+        self.assertIn("SAFETY_ODOM_FAULT", status["navigation_status"]["original_message"])
 
     def test_safety_obstacle_blocked_result_keeps_localization_lock(self):
         adapter = self._adapter(Path(tempfile.gettempdir()) / "maps")
@@ -413,7 +423,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
         self.assertTrue(status["localization_locked"])
         self.assertEqual(status["navigation_status"]["state"], "obstacle_blocked")
-        self.assertIn("SAFETY_OBSTACLE_BLOCKED", status["navigation_status"]["message"])
+        self.assertIn("SAFETY_OBSTACLE_BLOCKED", status["navigation_status"]["original_message"])
 
     def test_safety_status_and_event_are_exposed_in_api_status(self):
         adapter = self._adapter(Path(tempfile.gettempdir()) / "maps")
