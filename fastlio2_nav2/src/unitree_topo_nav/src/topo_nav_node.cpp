@@ -636,7 +636,7 @@ class TopoNavNode : public rclcpp::Node
   {
     geometry_msgs::msg::Twist msg;
     msg.linear.x = command.vx;
-    msg.linear.y = command.vy;
+    msg.linear.y = controller_config_.allow_strafe ? command.vy : 0.0;
     msg.angular.z = command.wz;
     cmd_pub_->publish(msg);
   }

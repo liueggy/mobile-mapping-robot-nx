@@ -146,26 +146,26 @@
     waypoint_max_map_odom_yaw_mismatch_rad: 1.0
 
     # 速度上限，单位分别是 m/s、m/s、rad/s；直线段跟踪只用 x/wz，末端精调可用 x/y/wz。
-    max_vx: 0.6
-    max_vy: 0.6
-    max_wz: 0.9
+    max_vx: 0.15
+    max_vy: 0.0
+    max_wz: 0.4
 
     # 稳定行走后的最小输出；起步由 start_boost_vx 单独负责，不能再与 max_vx 设为同值。
-    min_vx: 0.15
-    min_vy: 0.15
-    min_wz: 0.15 # 仅到点位置/朝向精调使用；沿边航向纠偏不施加最小角速度。
+    min_vx: 0.05
+    min_vy: 0.0
+    min_wz: 0.10 # 仅到点位置/朝向精调使用；沿边航向纠偏不施加最小角速度。
 
     # --- 线速度起步 boost ---
     # 仅在从静止切换到前进时使用的起步脉冲。odom -> body 平面累计移动 5cm 后立即结束；
     # 若 0.3 秒仍未达到该位移也结束，并交回正常比例速度，避免全程保持起步高速。
     # start_boost_vx 会被 max_vx 限幅，建议不高于 max_vx。
-    start_boost_vx: 0.30
+    start_boost_vx: 0.15
     start_boost_timeout_sec: 0.3
     start_boost_confirm_distance_m: 0.05
 
     # --- 角速度起步 boost ---
     # 从静止起转时使用的短时角速度；会被 max_wz 限幅，建议接近 max_wz 以提供足够起转力矩。
-    start_boost_wz: 0.4
+    start_boost_wz: 0.30
     # 起转 boost 最长持续时间；调大更有力但高角速度持续更久。
     start_yaw_boost_timeout_sec: 0.3
     # odom yaw 变化达到该值即提前结束 boost；默认 60 度约 1.047 rad。
@@ -173,7 +173,7 @@
 
     # 拓扑边跟踪仍以前进+转向为主；进入目标点精调后允许前后、左右和旋转同时修正。
     allow_reverse: true
-    allow_strafe: true
+    allow_strafe: false # C50C 差速底盘不允许横移
 
     # 直线段跟踪中 kp_y 把横向偏差转成航向修正；末端精调中 kp_x/kp_y 直接生成 body x/y 速度。
     kp_x: 0.8
@@ -222,10 +222,10 @@
     obstacle_right_roi_verified: false
     obstacle_rotation_roi_verified: false
 
-    # 机器人本体 footprint test 初值；宽度用于平移 ROI 扩展，长度/宽度/旋转中心用于旋转 swept ROI。
+    # C50C 车体长宽 550 x 550 mm；参考点偏置、雷达盲区和安全余量仍须现场标定。
     # G1 production 前必须按实测 footprint、雷达盲区和本体点过滤重新标定。
-    robot_body_length: 0.2
-    robot_body_width: 0.1
+    robot_body_length: 0.55
+    robot_body_width: 0.55
     rotation_center_x: 0.0
     rotation_center_y: 0.0
     rotation_clearance_margin: 0.1

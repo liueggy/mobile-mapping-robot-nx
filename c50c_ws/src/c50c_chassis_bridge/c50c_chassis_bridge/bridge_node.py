@@ -63,12 +63,19 @@ class C50CBridge(Node):
         self.declare_parameter("cmd_topic", "/c50c/cmd_vel")
         self.declare_parameter("use_twist_stamped", False)
         self.declare_parameter("baud", 115200)
+        self.declare_parameter("max_vx", 0.15)
+        self.declare_parameter("max_wz", 0.4)
         self.declare_parameter("cmd_timeout_sec", 0.3)
         self.declare_parameter("feedback_timeout_sec", 0.5)
         self.declare_parameter("reconnect_sec", 2.0)
 
         self.port = str(self.get_parameter("port").value)
         self.baud = int(self.get_parameter("baud").value)
+        self.max_vx = float(self.get_parameter("max_vx").value)
+        self.max_wz = float(self.get_parameter("max_wz").value)
+        if (not math.isfinite(self.max_vx) or not 0 < self.max_vx <= 0.7
+                or not math.isfinite(self.max_wz) or not 0 < self.max_wz <= 1.0):
+            raise ValueError("max_vx/max_wz 必须为正有限数，且不超过固件 0.7 m/s、1.0 rad/s")
         self.cmd_topic = str(self.get_parameter("cmd_topic").value)
         self.use_twist_stamped = bool(self.get_parameter("use_twist_stamped").value)
         self.cmd_timeout = float(self.get_parameter("cmd_timeout_sec").value)
@@ -131,8 +138,9 @@ class C50CBridge(Node):
         # Deliberately discard commands received before the safety gate is READY.
         if not self.ready:
             return
-        self.target_vx = msg.linear.x
-        self.target_wz = msg.angular.z
+        # Apply the software limit even for clients bypassing the relay.
+        self.target_vx = max(-self.max_vx, min(self.max_vx, msg.linear.x))
+        self.target_wz = max(-self.max_wz, min(self.max_wz, msg.angular.z))
         self.last_cmd_at = time.monotonic()
 
     def reset_feedback(self):

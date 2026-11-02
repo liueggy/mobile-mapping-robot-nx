@@ -238,3 +238,100 @@ TEST(SegmentController, FinalAdjustmentsKeepMinimumForAllMotionModes)
     }
   }
 }
+
+
+TEST(SegmentController, DifferentialFinalAdjustmentTurnsTowardLateralTarget)
+{
+  unitree_topo_nav::SegmentControllerConfig config;
+  config.allow_reverse = true;
+  config.allow_strafe = false;
+  config.max_vx = 0.15;
+  config.max_vy = 0.0;
+  config.max_wz = 0.4;
+  const unitree_topo_nav::SegmentController controller(config);
+  unitree_topo_nav::Pose2D current;
+  unitree_topo_nav::Pose2D target;
+  target.y = 0.1;
+  const auto command = controller.computeFinalPositionCommand(current, target);
+  EXPECT_DOUBLE_EQ(command.vy, 0.0);
+  EXPECT_DOUBLE_EQ(command.vx, 0.0);
+  EXPECT_GT(command.wz, 0.0);
+  EXPECT_LE(std::fabs(command.wz), 0.4);
+}
+
+TEST(SegmentController, DifferentialFinalAdjustmentCanReverseWithoutStrafing)
+{
+  unitree_topo_nav::SegmentControllerConfig config;
+  config.allow_reverse = true;
+  config.allow_strafe = false;
+  config.max_vx = 0.15;
+  config.max_vy = 0.0;
+  config.max_wz = 0.4;
+  const unitree_topo_nav::SegmentController controller(config);
+  unitree_topo_nav::Pose2D current;
+  unitree_topo_nav::Pose2D target;
+  target.x = -0.1;
+  const auto command = controller.computeFinalPositionCommand(current, target);
+  EXPECT_DOUBLE_EQ(command.vy, 0.0);
+  EXPECT_LT(command.vx, 0.0);
+  EXPECT_LE(std::fabs(command.vx), 0.15);
+  EXPECT_NEAR(command.wz, 0.0, 1e-9);
+}
+
+TEST(SegmentController, DifferentialCommandsRespectLowSpeedLimitsAcrossHeadings)
+{
+  unitree_topo_nav::SegmentControllerConfig config;
+  config.allow_reverse = true;
+  config.allow_strafe = false;
+  config.max_vx = 0.15;
+  config.max_vy = 0.0;
+  config.max_wz = 0.4;
+  config.min_vx = 0.05;
+  config.min_wz = 0.1;
+  const unitree_topo_nav::SegmentController controller(config);
+  for (int i = -180; i <= 180; ++i) {
+    unitree_topo_nav::Pose2D current;
+    unitree_topo_nav::Pose2D target;
+    const double angle = i * M_PI / 180.0;
+    target.x = 2.0 * std::cos(angle);
+    target.y = 2.0 * std::sin(angle);
+    for (const auto command : {
+        controller.computeFinalPositionCommand(current, target),
+        controller.computeLineCommand(current, current, target),
+        controller.computeYawCommand(current, target)}) {
+      EXPECT_DOUBLE_EQ(command.vy, 0.0);
+      EXPECT_LE(std::fabs(command.vx), 0.15);
+      EXPECT_LE(std::fabs(command.wz), 0.4);
+    }
+  }
+}
+
+
+TEST(SegmentController, DifferentialFinalAdjustmentConvergesWithoutLateralMotion)
+{
+  unitree_topo_nav::SegmentControllerConfig config;
+  config.allow_reverse = true;
+  config.allow_strafe = false;
+  config.max_vx = 0.15;
+  config.max_vy = 0.0;
+  config.max_wz = 0.4;
+  config.min_vx = 0.05;
+  config.min_wz = 0.10;
+  const unitree_topo_nav::SegmentController controller(config);
+  for (const auto offset : {
+      std::pair<double, double>{0.0, 0.1}, {0.3, 0.3}, {-0.3, 0.2}, {-0.2, 0.0}}) {
+    unitree_topo_nav::Pose2D current;
+    unitree_topo_nav::Pose2D target;
+    target.x = offset.first;
+    target.y = offset.second;
+    for (int i = 0; i < 2000 &&
+        std::hypot(target.x - current.x, target.y - current.y) > 0.03; ++i) {
+      const auto command = controller.computeFinalPositionCommand(current, target);
+      ASSERT_DOUBLE_EQ(command.vy, 0.0);
+      current.x += command.vx * std::cos(current.yaw) * 0.05;
+      current.y += command.vx * std::sin(current.yaw) * 0.05;
+      current.yaw = unitree_topo_nav::normalizeAngle(current.yaw + command.wz * 0.05);
+    }
+    EXPECT_LE(std::hypot(target.x - current.x, target.y - current.y), 0.03);
+  }
+}

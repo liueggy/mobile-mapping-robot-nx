@@ -121,7 +121,7 @@ VelocityCommand SegmentController::computePositionCommand(
     return {};
   }
 
-  if (config_.allow_reverse || config_.allow_strafe) {
+  if (config_.allow_strafe) {
     const double cos_yaw = std::cos(current.yaw);
     const double sin_yaw = std::sin(current.yaw);
     const double dx_body = cos_yaw * dx_map + sin_yaw * dy_map;
@@ -146,8 +146,18 @@ VelocityCommand SegmentController::computePositionCommand(
     return command;
   }
 
-  const double desired_heading = std::atan2(dy_map, dx_map);
+  // Differential drive must correct lateral position by changing heading,
+  // even when reverse motion is allowed. Target yaw is handled after arrival.
+  double desired_heading = std::atan2(dy_map, dx_map);
+  const bool reverse = config_.allow_reverse &&
+    std::fabs(normalizeAngle(desired_heading - current.yaw)) > M_PI / 2.0;
+  if (reverse) {
+    desired_heading = normalizeAngle(desired_heading + M_PI);
+  }
   auto command = computeForwardHeadingCommand(current, desired_heading, distance);
+  if (reverse) {
+    command.vx = -command.vx;
+  }
   command.wz = applyMinimumMagnitude(command.wz, min_wz, config_.max_wz);
   return command;
 }
