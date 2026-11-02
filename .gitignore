@@ -45,3 +45,13 @@
 **/id_rsa*
 **/id_ed25519*
 !**/.env.example
+
+# NX project collaboration configuration
+!/AGENTS.md
+!/.opencode/
+/.opencode/*
+!/.opencode/agents/
+/.opencode/agents/*
+!/.opencode/agents/nx-reader.md
+!/.opencode/agents/nx-worker.md
+!/.opencode/agents/nx-reviewer.md
