@@ -1,11 +1,155 @@
 #include "unitree_topo_nav/safety_runtime_adapter.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
 
 namespace unitree_topo_nav
 {
 
 using unitree_navigation_msgs::msg::NavigationSafetyStatus;
+
+std::string stoppedTfFailureMessage(
+  const NavigationSessionTickOutput & session, const SafetyRuntimeContext & context)
+{
+  using unitree_nav_safety::StoppedTfReason;
+  const auto & decision = session.stopped_tf;
+  const auto & metrics = decision.metrics;
+  std::ostringstream out;
+  out << navigationSessionReasonCode(session.reason) << " | "
+      << unitree_nav_safety::stoppedTfReasonCode(decision.reason) << " | "
+      << unitree_nav_safety::stoppedTfReasonDescriptionZh(decision.reason)
+      << std::fixed << std::setprecision(3)
+      << "；新鲜样本=" << metrics.fresh_sample_count
+      << "，健康样本=" << metrics.healthy_sample_count
+      << "，连续健康=" << metrics.healthy_hold_sec << "s"
+      << "，odom净位移=" << metrics.odom_net_translation_m << "m"
+      << "，odom累计路径=" << metrics.odom_cumulative_path_m << "m"
+      << "，odom净偏航=" << metrics.odom_net_yaw_rad << "rad"
+      << "，odom累计偏航=" << metrics.odom_cumulative_yaw_rad << "rad";
+  switch (decision.reason) {
+    case StoppedTfReason::kObservationTimeout:
+      out << "；排查：先核对样本是否持续稳定、障碍是否清除、是否仍在原路径恢复范围；不要直接放宽阈值";
+      break;
+    case StoppedTfReason::kSampleStale:
+      out << "；排查：检查TF/点云输入频率、时间戳和CPU阻塞，恢复新鲜输入后重新建立定位";
+      break;
+    case StoppedTfReason::kNonMonotonicStamp:
+    case StoppedTfReason::kInvalidEvaluationTime:
+      out << "；排查：检查时钟同步、仿真时间和节点重启后的时间回退，确认后重新定位";
+      break;
+    case StoppedTfReason::kInvalidConfig:
+    case StoppedTfReason::kInvalidBaseline:
+    case StoppedTfReason::kInvalidSample:
+      out << "；排查：核对实际加载配置、基准和输入数据，修正后重新启动任务";
+      break;
+    default:
+      out << "；排查：保持停车，检查实际运动、里程计漂移与雷达/车体外参，确认原因后重新定位";
+      break;
+  }
+  if (context.steady_now_sec && std::isfinite(*context.steady_now_sec) &&
+      metrics.last_steady_stamp_sec > 0.0 &&
+      *context.steady_now_sec >= metrics.last_steady_stamp_sec) {
+    out << "，最近样本年龄="
+        << *context.steady_now_sec - metrics.last_steady_stamp_sec << "s";
+  }
+  if (!context.stopped_tf_config) {
+    out << "；未附带实际阈值，请查该任务参数快照";
+    return out.str();
+  }
+  const auto & config = *context.stopped_tf_config;
+  out << "；观察超时阈值=" << config.observe_timeout_sec << "s"
+      << "，样本过期阈值=" << config.sample_stale_timeout_sec << "s"
+      << "，稳定保持要求=" << config.healthy_hold_sec << "s"
+      << "，最少新鲜样本=" << config.minimum_fresh_samples;
+  double observed = 0.0;
+  double threshold = 0.0;
+  const char * unit = "";
+  switch (decision.reason) {
+    case StoppedTfReason::kOdomSingleTranslationHard:
+      observed = metrics.odom_single_translation_m;
+      threshold = config.hard_odom_single_translation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kOdomSingleYawHard:
+      observed = metrics.odom_single_yaw_rad;
+      threshold = config.hard_odom_single_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kMapSingleTranslationHard:
+      observed = metrics.map_single_translation_m;
+      threshold = config.hard_map_single_translation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kMapSingleYawHard:
+      observed = metrics.map_single_yaw_rad;
+      threshold = config.hard_map_single_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kOdomWindowTranslationHard:
+      observed = metrics.odom_window_translation_m;
+      threshold = config.hard_odom_window_translation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kOdomWindowYawHard:
+      observed = metrics.odom_window_yaw_rad;
+      threshold = config.hard_odom_window_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kMapWindowTranslationHard:
+      observed = metrics.map_window_translation_m;
+      threshold = config.hard_map_window_translation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kMapWindowYawHard:
+      observed = metrics.map_window_yaw_rad;
+      threshold = config.hard_map_window_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kStoppedNetTranslationExceeded:
+      observed = metrics.odom_net_translation_m;
+      threshold = config.max_stopped_net_translation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kStoppedNetYawExceeded:
+      observed = metrics.odom_net_yaw_rad;
+      threshold = config.max_stopped_net_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kStoppedCumulativePathExceeded:
+      observed = metrics.odom_cumulative_path_m;
+      threshold = config.max_stopped_cumulative_path_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kStoppedCumulativeYawExceeded:
+      observed = metrics.odom_cumulative_yaw_rad;
+      threshold = config.max_stopped_cumulative_yaw_rad;
+      unit = "rad";
+      break;
+    case StoppedTfReason::kHardInnovationAlongExceeded:
+      observed = metrics.innovation_along_m;
+      threshold = config.hard_along_innovation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kHardInnovationCrossExceeded:
+      observed = metrics.innovation_cross_m;
+      threshold = config.hard_cross_innovation_m;
+      unit = "m";
+      break;
+    case StoppedTfReason::kHardInnovationYawExceeded:
+      observed = metrics.innovation_yaw_rad;
+      threshold = config.hard_yaw_innovation_rad;
+      unit = "rad";
+      break;
+    default:
+      break;
+  }
+  if (*unit) {
+    out << "；触发观测值=" << observed << unit << "，对应阈值=" << threshold << unit;
+  }
+  return out.str();
+}
 
 namespace
 {
@@ -63,7 +207,9 @@ unitree_nav_safety::SafetyEvidence continuityEvidence(
   {
     evidence.state = unitree_nav_safety::EvidenceState::kHardFault;
     evidence.code = "SAFETY_LOCALIZATION_DISCONTINUITY";
-    evidence.reason = unitree_topo_nav::navigationSessionReasonCode(session.reason);
+    evidence.reason = session.reason == unitree_topo_nav::NavigationSessionReason::kStoppedTfFault ?
+      stoppedTfFailureMessage(session, context) :
+      "SAFETY_TF_HARD | 运行期间TF连续性检查失败，请核对局部里程计、全局修正和时间戳";
   } else if (session.reason == unitree_topo_nav::NavigationSessionReason::kIndependentSafetyVotes) {
     evidence.state = unitree_nav_safety::EvidenceState::kSuspect;
     evidence.code = "SAFETY_POSE_INCONSISTENT";

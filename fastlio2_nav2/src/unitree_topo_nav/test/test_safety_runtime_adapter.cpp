@@ -201,5 +201,52 @@ TEST(SafetyRuntimeAdapterTest, mapsQualityStaleToHealthEvidence)
   EXPECT_TRUE(stale_health_found);
 }
 
+TEST(SafetyRuntimeAdapterTest, StoppedTimeoutPreservesCompatibilityCodeAndDetailedCause)
+{
+  SafetyRuntimeContext context;
+  context.pose_ready = true;
+  context.stopped_tf_config = unitree_nav_safety::StoppedTfDriftConfig{};
+  context.steady_now_sec = 12.0;
+  LocalizationQualityRuntimeDecision quality;
+  quality.gate_decision.evidence_state = unitree_nav_safety::EvidenceState::kHealthy;
+  quality.gate_decision.safety_state = unitree_nav_safety::SafetyState::kNormal;
+  ObstacleRuntimeDecision obstacle;
+  NavigationSessionTickOutput session;
+  session.reason = NavigationSessionReason::kStoppedTfFault;
+  session.stopped_tf.reason = unitree_nav_safety::StoppedTfReason::kObservationTimeout;
+  session.stopped_tf.metrics.last_steady_stamp_sec = 11.8;
+  session.stopped_tf.metrics.fresh_sample_count = 10;
+  const auto input = makeSafetyCoordinatorInput(context, quality, obstacle, session);
+  bool found = false;
+  for (const auto & evidence : input.evidence) {
+    if (evidence.category != unitree_nav_safety::EvidenceCategory::kC ||
+        evidence.state != unitree_nav_safety::EvidenceState::kHardFault) {continue;}
+    found = true;
+    EXPECT_EQ("SAFETY_LOCALIZATION_DISCONTINUITY", evidence.code);
+    EXPECT_NE(std::string::npos, evidence.reason.find("SAFETY_STOPPED_TF_FAULT"));
+    EXPECT_NE(std::string::npos, evidence.reason.find("STOPPED_TF_OBSERVATION_TIMEOUT"));
+    EXPECT_NE(std::string::npos, evidence.reason.find("停车观察超时"));
+    EXPECT_NE(std::string::npos, evidence.reason.find("不等于已经确认位置跳变"));
+    EXPECT_NE(std::string::npos, evidence.reason.find("最近样本年龄=0.200s"));
+    EXPECT_NE(std::string::npos, evidence.reason.find("观察超时阈值=5.000s"));
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(SafetyRuntimeAdapterTest, MotionViolationReportsActualMetricAndThreshold)
+{
+  SafetyRuntimeContext context;
+  context.stopped_tf_config = unitree_nav_safety::StoppedTfDriftConfig{};
+  NavigationSessionTickOutput session;
+  session.reason = NavigationSessionReason::kStoppedTfFault;
+  session.stopped_tf.reason = unitree_nav_safety::StoppedTfReason::kOdomSingleTranslationHard;
+  session.stopped_tf.metrics.odom_single_translation_m = 0.4;
+  const auto message = stoppedTfFailureMessage(session, context);
+  EXPECT_NE(std::string::npos, message.find("STOPPED_TF_ODOM_SINGLE_TRANSLATION_HARD"));
+  EXPECT_NE(std::string::npos, message.find("触发观测值=0.400m"));
+  EXPECT_NE(std::string::npos, message.find("对应阈值=0.350m"));
+  EXPECT_EQ(std::string::npos, message.find("最近样本年龄="));
+}
+
 }  // namespace
 }  // namespace unitree_topo_nav

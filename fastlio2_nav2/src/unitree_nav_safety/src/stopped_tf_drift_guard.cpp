@@ -6,6 +6,124 @@
 
 namespace unitree_nav_safety
 {
+const char * stoppedTfReasonCode(StoppedTfReason reason)
+{
+  switch (reason) {
+    case StoppedTfReason::kNone:
+      return "STOPPED_TF_NONE";
+    case StoppedTfReason::kWaitingForFreshSamples:
+      return "STOPPED_TF_WAITING_FOR_FRESH_SAMPLES";
+    case StoppedTfReason::kWaitingForHealthyHold:
+      return "STOPPED_TF_WAITING_FOR_HEALTHY_HOLD";
+    case StoppedTfReason::kInvalidConfig:
+      return "STOPPED_TF_INVALID_CONFIG";
+    case StoppedTfReason::kInvalidBaseline:
+      return "STOPPED_TF_INVALID_BASELINE";
+    case StoppedTfReason::kInvalidSample:
+      return "STOPPED_TF_INVALID_SAMPLE";
+    case StoppedTfReason::kNonMonotonicStamp:
+      return "STOPPED_TF_NON_MONOTONIC_STAMP";
+    case StoppedTfReason::kInvalidEvaluationTime:
+      return "STOPPED_TF_INVALID_EVALUATION_TIME";
+    case StoppedTfReason::kSampleStale:
+      return "STOPPED_TF_SAMPLE_STALE";
+    case StoppedTfReason::kOdomSingleTranslationHard:
+      return "STOPPED_TF_ODOM_SINGLE_TRANSLATION_HARD";
+    case StoppedTfReason::kOdomSingleYawHard:
+      return "STOPPED_TF_ODOM_SINGLE_YAW_HARD";
+    case StoppedTfReason::kMapSingleTranslationHard:
+      return "STOPPED_TF_MAP_SINGLE_TRANSLATION_HARD";
+    case StoppedTfReason::kMapSingleYawHard:
+      return "STOPPED_TF_MAP_SINGLE_YAW_HARD";
+    case StoppedTfReason::kOdomWindowTranslationHard:
+      return "STOPPED_TF_ODOM_WINDOW_TRANSLATION_HARD";
+    case StoppedTfReason::kOdomWindowYawHard:
+      return "STOPPED_TF_ODOM_WINDOW_YAW_HARD";
+    case StoppedTfReason::kMapWindowTranslationHard:
+      return "STOPPED_TF_MAP_WINDOW_TRANSLATION_HARD";
+    case StoppedTfReason::kMapWindowYawHard:
+      return "STOPPED_TF_MAP_WINDOW_YAW_HARD";
+    case StoppedTfReason::kStoppedNetTranslationExceeded:
+      return "STOPPED_TF_NET_TRANSLATION_EXCEEDED";
+    case StoppedTfReason::kStoppedNetYawExceeded:
+      return "STOPPED_TF_NET_YAW_EXCEEDED";
+    case StoppedTfReason::kStoppedCumulativePathExceeded:
+      return "STOPPED_TF_CUMULATIVE_PATH_EXCEEDED";
+    case StoppedTfReason::kStoppedCumulativeYawExceeded:
+      return "STOPPED_TF_CUMULATIVE_YAW_EXCEEDED";
+    case StoppedTfReason::kHardInnovationAlongExceeded:
+      return "STOPPED_TF_INNOVATION_ALONG_HARD";
+    case StoppedTfReason::kHardInnovationCrossExceeded:
+      return "STOPPED_TF_INNOVATION_CROSS_HARD";
+    case StoppedTfReason::kHardInnovationYawExceeded:
+      return "STOPPED_TF_INNOVATION_YAW_HARD";
+    case StoppedTfReason::kObservationTimeout:
+      return "STOPPED_TF_OBSERVATION_TIMEOUT";
+    case StoppedTfReason::kRecoveryCriteriaMet:
+      return "STOPPED_TF_RECOVERY_CRITERIA_MET";
+  }
+  return "STOPPED_TF_UNKNOWN";
+}
+
+const char * stoppedTfReasonDescriptionZh(StoppedTfReason reason)
+{
+  switch (reason) {
+    case StoppedTfReason::kNone:
+      return "无停车观察异常";
+    case StoppedTfReason::kWaitingForFreshSamples:
+      return "等待足够的新鲜TF样本";
+    case StoppedTfReason::kWaitingForHealthyHold:
+      return "等待连续稳定保持时间";
+    case StoppedTfReason::kInvalidConfig:
+      return "停车观察配置无效，请核对参数约束";
+    case StoppedTfReason::kInvalidBaseline:
+      return "停车观察基准位姿无效";
+    case StoppedTfReason::kInvalidSample:
+      return "停车观察样本含无效位姿或时间值";
+    case StoppedTfReason::kNonMonotonicStamp:
+      return "TF源时间戳回退或采样时间未递增";
+    case StoppedTfReason::kInvalidEvaluationTime:
+      return "停车观察评估时间无效或回退";
+    case StoppedTfReason::kSampleStale:
+      return "停车观察样本过期，不等于已经确认位置跳变";
+    case StoppedTfReason::kOdomSingleTranslationHard:
+      return "单次局部里程计位移达到硬阈值";
+    case StoppedTfReason::kOdomSingleYawHard:
+      return "单次局部里程计偏航达到硬阈值";
+    case StoppedTfReason::kMapSingleTranslationHard:
+      return "单次地图位姿位移达到硬阈值";
+    case StoppedTfReason::kMapSingleYawHard:
+      return "单次地图位姿偏航达到硬阈值";
+    case StoppedTfReason::kOdomWindowTranslationHard:
+      return "窗口内局部里程计位移达到硬阈值";
+    case StoppedTfReason::kOdomWindowYawHard:
+      return "窗口内局部里程计偏航达到硬阈值";
+    case StoppedTfReason::kMapWindowTranslationHard:
+      return "窗口内地图位姿位移达到硬阈值";
+    case StoppedTfReason::kMapWindowYawHard:
+      return "窗口内地图位姿偏航达到硬阈值";
+    case StoppedTfReason::kStoppedNetTranslationExceeded:
+      return "停车后的局部净位移超过上限";
+    case StoppedTfReason::kStoppedNetYawExceeded:
+      return "停车后的局部净偏航超过上限";
+    case StoppedTfReason::kStoppedCumulativePathExceeded:
+      return "停车后的局部累计路径超过上限";
+    case StoppedTfReason::kStoppedCumulativeYawExceeded:
+      return "停车后的局部累计偏航超过上限";
+    case StoppedTfReason::kHardInnovationAlongExceeded:
+      return "相对停车基准的沿路线位移修正达到硬阈值";
+    case StoppedTfReason::kHardInnovationCrossExceeded:
+      return "相对停车基准的横向位移修正达到硬阈值";
+    case StoppedTfReason::kHardInnovationYawExceeded:
+      return "相对停车基准的朝向修正达到硬阈值";
+    case StoppedTfReason::kObservationTimeout:
+      return "停车观察超时，恢复条件未全部满足；不等于已经确认位置跳变";
+    case StoppedTfReason::kRecoveryCriteriaMet:
+      return "停车观察恢复条件已满足";
+  }
+  return "未知停车观察原因，请保留故障码和日志";
+}
+
 namespace
 {
 

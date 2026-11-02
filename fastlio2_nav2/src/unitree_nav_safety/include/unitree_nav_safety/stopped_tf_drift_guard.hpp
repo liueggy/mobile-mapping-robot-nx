@@ -96,6 +96,9 @@ enum class StoppedTfReason
   kRecoveryCriteriaMet,
 };
 
+const char * stoppedTfReasonCode(StoppedTfReason reason);
+const char * stoppedTfReasonDescriptionZh(StoppedTfReason reason);
+
 struct StoppedTfMetrics
 {
   std::uint32_t fresh_sample_count{0};

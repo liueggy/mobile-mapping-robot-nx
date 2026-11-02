@@ -2,6 +2,7 @@
 #define UNITREE_TOPO_NAV__SAFETY_RUNTIME_ADAPTER_HPP_
 
 #include <string>
+#include <optional>
 
 #include "rclcpp/time.hpp"
 #include "unitree_nav_safety/safety_coordinator.hpp"
@@ -24,7 +25,12 @@ struct SafetyRuntimeContext
   std::uint32_t segment_index{0U};
   bool pose_ready{false};
   std::string pose_message;
+  std::optional<unitree_nav_safety::StoppedTfDriftConfig> stopped_tf_config;
+  std::optional<double> steady_now_sec;
 };
+
+std::string stoppedTfFailureMessage(
+  const NavigationSessionTickOutput & session, const SafetyRuntimeContext & context);
 
 unitree_nav_safety::SafetyCoordinatorInput makeSafetyCoordinatorInput(
   const SafetyRuntimeContext & context,

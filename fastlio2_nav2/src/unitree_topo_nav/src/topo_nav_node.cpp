@@ -802,6 +802,8 @@ class TopoNavNode : public rclcpp::Node
     context.segment_index = segment_index;
     context.pose_ready = pose_result.ready();
     context.pose_message = pose_result.message;
+    context.stopped_tf_config = navigation_session_config_.stopped_tf;
+    context.steady_now_sec = steadyNowSeconds();
     auto input = makeSafetyCoordinatorInput(context, quality, obstacle, output);
     auto decision = safety_coordinator_.evaluate(input);
     const auto stamp = this->now();
@@ -809,8 +811,27 @@ class TopoNavNode : public rclcpp::Node
       toNavigationSafetyStatusMsg(decision.status, stamp, map_frame_));
     if (decision.event.has_value()) {
       safety_event_pub_->publish(toSafetyEventMsg(*decision.event, stamp, map_frame_));
+      // Emit only on a new SafetyEvent, not every 20 Hz control tick.
+      if (decision.status.global_state == unitree_nav_safety::SafetyState::kFaultLocked) {
+        RCLCPP_ERROR(
+          this->get_logger(), "导航安全硬锁 route=%llu segment=%u event=%llu code=%s；%s",
+          static_cast<unsigned long long>(route_id), segment_index,
+          static_cast<unsigned long long>(decision.event->event_id),
+          decision.status.fault_code.c_str(), decision.status.reason.c_str());
+      }
     }
     return decision;
+  }
+
+  std::string sessionFailureMessage(const NavigationSessionTickOutput & output) const
+  {
+    if (output.reason != NavigationSessionReason::kStoppedTfFault) {
+      return navigationSessionReasonCode(output.reason);
+    }
+    SafetyRuntimeContext context;
+    context.stopped_tf_config = navigation_session_config_.stopped_tf;
+    context.steady_now_sec = steadyNowSeconds();
+    return stoppedTfFailureMessage(output, context);
   }
 
   static std::string localizationQualityFailureMessage(
@@ -1266,7 +1287,7 @@ private:
         return {DriveStatus::kCanceled, std::nullopt, "navigation canceled"};
       }
       if (output.directive == SessionActionDirective::kAborted) {
-        std::string message = navigationSessionReasonCode(output.reason);
+        std::string message = sessionFailureMessage(output);
         if (!pose_result.ready() && !pose_result.message.empty()) {
           message += ": " + pose_result.message;
         } else if (!quality.failure_code.empty()) {
@@ -1593,7 +1614,7 @@ private:
       const PoseProviderResult & pose_result,
       const LocalizationQualityRuntimeDecision & quality,
       const ObstacleRuntimeDecision & obstacle) {
-        std::string message = navigationSessionReasonCode(output.reason);
+        std::string message = sessionFailureMessage(output);
         if (!pose_result.ready() && !pose_result.message.empty()) {
           message += ": " + pose_result.message;
         } else if (!quality.failure_code.empty()) {

@@ -491,3 +491,21 @@ TEST(StoppedTfDriftGuard, ObservationTimeoutStartsAtProtectiveStopNotBaselineSam
   EXPECT_EQ(guard.evaluate(3.49).state, StoppedTfState::kObserving);
   expectFault(guard.evaluate(3.50), StoppedTfReason::kObservationTimeout);
 }
+
+
+TEST(StoppedTfReasonDiagnostics, CodesAreStableAndDescriptionsDistinguishTimeoutFromMotion)
+{
+  using unitree_nav_safety::stoppedTfReasonCode;
+  using unitree_nav_safety::stoppedTfReasonDescriptionZh;
+  EXPECT_STREQ("STOPPED_TF_OBSERVATION_TIMEOUT",
+    stoppedTfReasonCode(StoppedTfReason::kObservationTimeout));
+  EXPECT_STREQ("STOPPED_TF_SAMPLE_STALE",
+    stoppedTfReasonCode(StoppedTfReason::kSampleStale));
+  EXPECT_STREQ("STOPPED_TF_NON_MONOTONIC_STAMP",
+    stoppedTfReasonCode(StoppedTfReason::kNonMonotonicStamp));
+  EXPECT_NE(std::string(stoppedTfReasonDescriptionZh(StoppedTfReason::kObservationTimeout)).find("不等于"),
+    std::string::npos);
+  EXPECT_NE(std::string(stoppedTfReasonDescriptionZh(StoppedTfReason::kOdomSingleTranslationHard)).find("位移"),
+    std::string::npos);
+  EXPECT_STREQ("STOPPED_TF_UNKNOWN", stoppedTfReasonCode(static_cast<StoppedTfReason>(999)));
+}
