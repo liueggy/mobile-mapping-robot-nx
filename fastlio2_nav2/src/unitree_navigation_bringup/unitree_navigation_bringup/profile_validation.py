@@ -64,7 +64,16 @@ def validate_safety_profile(profile, safety_profile):
                 raise RuntimeError(f"production safety_profile requires {section}.mode=enforce")
 
 
-def validate_requested_components(start_safety_supervisor, start_local_planner, start_bridge=False):
+def validate_requested_components(
+    start_safety_supervisor, start_local_planner, start_bridge=False, robot_profile=None
+):
+    if robot_profile == "diff_car":
+        if as_bool(start_bridge):
+            raise RuntimeError(
+                "DIFF_CAR_BRIDGE_MISMATCH：Diff_Car使用独立C50C串口桥，禁止启动Unitree桥；请设start_bridge=false")
+        if not as_bool(start_safety_supervisor):
+            raise RuntimeError(
+                "DIFF_CAR_SUPERVISOR_REQUIRED：Diff_Car必须启用导航安全门；请设start_safety_supervisor=true")
     if as_bool(start_bridge) and not as_bool(start_safety_supervisor):
         raise RuntimeError("start_bridge=true requires start_safety_supervisor=true")
     if as_bool(start_local_planner):

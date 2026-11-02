@@ -43,7 +43,7 @@ class RelocalizationProcessManagerTest(unittest.TestCase):  # 覆盖重定位 la
         command_text = created_commands[0][0][2]  # bash -lc 的第三个参数是真实命令文本。
         self.assertIn("ros2 launch localizer localizer_launch.py", command_text)  # 确认启动 localizer launch。
         self.assertIn("use_localizer_rviz:=false", command_text)  # 确认默认关闭本机 RViz。
-        self.assertIn("robot_profile:=g1", command_text)  # Web 和终端必须通过同一个 G1 profile 选择 LIO/localizer YAML。
+        self.assertIn("robot_profile:=diff_car", command_text)  # Web 和终端必须通过同一个 G1 profile 选择 LIO/localizer YAML。
         self.assertIn("map:=/maps/demo/pgo_global_map", command_text)  # 确认 map 参数去掉 .pcd 后缀。
         self.assertEqual(state.pid, 4321)  # 确认保存了重定位进程 pid。
 

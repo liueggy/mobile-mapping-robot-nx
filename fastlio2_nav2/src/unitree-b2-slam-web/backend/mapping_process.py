@@ -26,7 +26,7 @@ def _validate_launch_file(name: str) -> str:  # 校验来自 API 的 launch 配�
 class MappingLaunchConfig:  # 表示一次建图 launch 的可调选项。
     pcdmap_index: List[int] = field(default_factory=list)  # 保留 Unitree 协议里的点云地图索引。
     map_name: str = ""  # 前端传入的地图名称；用于展示和推导保存目录。
-    robot_profile: str = "g1"  # 从 profile 推导 FAST-LIO/PGO 配置文件名。
+    robot_profile: str = "diff_car"  # 从 profile 推导 FAST-LIO/PGO 配置文件名。
     save_dir: str = ""  # 本次建图停止时传给 /pgo/save_maps 的地图输出目录。
     save_patches: bool = True  # 是否保存关键帧 patch 和 poses.txt。
     use_lio: bool = True  # 是否由 PGO launch 同时启动 FAST-LIO。

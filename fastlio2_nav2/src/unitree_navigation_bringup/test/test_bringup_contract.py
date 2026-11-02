@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -94,8 +95,8 @@ class BringupContractTest(unittest.TestCase):
         module = _load_launch_module(PACKAGE_ROOT / "launch" / "navigation.launch.py")
         arguments = _launch_arguments(module.generate_launch_description())
         self.assertTrue(self.COMMON_ARGUMENTS.issubset(arguments.keys()))
-        self.assertEqual("g1", _default_text(arguments["robot_profile"]))
-        self.assertEqual("true", _default_text(arguments["start_bridge"]))
+        self.assertEqual("diff_car", _default_text(arguments["robot_profile"]))
+        self.assertEqual("false", _default_text(arguments["start_bridge"]))
         self.assertEqual("false", _default_text(arguments["start_local_planner"]))
         self.assertEqual("true", _default_text(arguments["start_safety_supervisor"]))
 
@@ -184,6 +185,45 @@ class BringupContractTest(unittest.TestCase):
                 start_localizer=False,
                 start_topo_nav=True,
             )
+
+
+    def test_diff_car_profile_is_independent_differential_and_uses_no_unitree_bridge(self):
+        from unitree_navigation_bringup import profile_validation
+        with patch.object(profile_validation, "get_package_share_directory", return_value=str(PACKAGE_ROOT)):
+            data = profile_validation.load_profile_file(PACKAGE_ROOT / "config/profiles/diff_car.yaml")
+        self.assertEqual(data["robot_profile"], "diff_car")
+        self.assertEqual(data["display_name"], "Diff_Car")
+        self.assertEqual(data["motion_backend"], "c50c")
+        self.assertFalse(data["default_start"]["bridge"])
+        self.assertTrue(data["default_start"]["safety_supervisor"])
+        self.assertEqual(data["topo_nav"]["params_file"], "topo_nav_diff_car.yaml")
+        runtime = yaml.safe_load((PACKAGE_ROOT.parent / "localizer/config/runtime_profiles/diff_car.yaml").read_text())
+        self.assertEqual(runtime["lio_config_file"], "fastlio_diff_car.yaml")
+        self.assertEqual(runtime["localizer_config_file"], "localizer_diff_car.yaml")
+        for pkg, relative in [
+            ("fastlio2", "config/fastlio_diff_car.yaml"), ("fastlio2", "launch/fastlio_diff_car.launch.py"),
+            ("pgo", "config/pgo_diff_car.yaml"), ("pgo", "launch/pgo_diff_car.launch.py"),
+            ("localizer", "config/localizer_diff_car.yaml"),
+            ("unitree_topo_nav", "config/topo_nav_diff_car.yaml"),
+            ("unitree_topo_nav", "launch/topo_nav_diff_car.launch.py")]:
+            self.assertTrue((PACKAGE_ROOT.parent / pkg / relative).is_file(), relative)
+        topo = yaml.safe_load((TOPO_NAV_ROOT / "config/topo_nav_diff_car.yaml").read_text())["/**"]["ros__parameters"]
+        self.assertEqual(topo["robot_model"], "diff_car")
+        self.assertFalse(topo["allow_strafe"])
+        self.assertEqual((topo["max_vx"], topo["max_wz"]), (0.15, 0.4))
+        self.assertEqual((topo["robot_body_length"], topo["robot_body_width"]), (0.55, 0.55))
+        wrapper = _load_launch_module(PACKAGE_ROOT / "launch/navigation_diff_car.launch.py")
+        args = _launch_arguments(wrapper.generate_launch_description())
+        self.assertEqual(_default_text(args["robot_profile"]), "diff_car")
+        self.assertEqual(_default_text(args["start_bridge"]), "false")
+
+    def test_diff_car_rejects_unitree_bridge_or_missing_supervisor(self):
+        from unitree_navigation_bringup import profile_validation
+        profile_validation.validate_requested_components(True, False, False, robot_profile="diff_car")
+        with self.assertRaisesRegex(RuntimeError, "DIFF_CAR_BRIDGE_MISMATCH"):
+            profile_validation.validate_requested_components(True, False, True, robot_profile="diff_car")
+        with self.assertRaisesRegex(RuntimeError, "DIFF_CAR_SUPERVISOR_REQUIRED"):
+            profile_validation.validate_requested_components(False, False, False, robot_profile="diff_car")
 
 
 if __name__ == "__main__":

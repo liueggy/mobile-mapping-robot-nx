@@ -1,0 +1,12 @@
+# Diff_Car独立配置；复制自当前A2试验配置，数值沿用而非重新标定。
+# C50C车体550x550 mm、差速低速设置已录入；雷达外参/盲区/定位与停障阈值仍须实测。
+# 下方沿用的旧注释仅作来源参考，不代表Diff_Car已完成实车标定。
+# A2 运行装配配置：终端 launch 和 Web 后端都只传 robot_profile:=a2。
+# ICP、话题和初值策略仍由 localizer_diff_car.yaml 负责，导航控制仍由 topo_nav_diff_car.yaml 负责。
+robot_model: diff_car
+lio_config_file: fastlio_diff_car.yaml
+localizer_config_file: localizer_diff_car.yaml
+topo_nav_params_file: topo_nav_diff_car.yaml
+map_frame: map
+body_frame: body
+initial_pose_mode: preserve_live_z_roll_pitch

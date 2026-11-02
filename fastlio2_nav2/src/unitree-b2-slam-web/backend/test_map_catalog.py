@@ -10,7 +10,7 @@ class MapCatalogTest(unittest.TestCase):  # 覆盖 Web 地图资源管理行为�
         with tempfile.TemporaryDirectory() as tmp_dir:  # 创建没有 slam_web.yaml 的项目根。
             config = load_slam_web_config(Path(tmp_dir))  # 读取缺省配置。
 
-        self.assertEqual(config.navigation_launch_file, "navigation_g1.launch.py")  # 默认不再暴露旧 topo_nav launch。
+        self.assertEqual(config.navigation_launch_file, "navigation_diff_car.launch.py")  # 默认不再暴露旧 topo_nav launch。
 
     def test_list_maps_returns_only_folders_with_global_pcd(self):  # 只把有全局 PCD 的文件夹当作有效地图。
         with tempfile.TemporaryDirectory() as tmp_dir:  # 创建隔离项目目录。

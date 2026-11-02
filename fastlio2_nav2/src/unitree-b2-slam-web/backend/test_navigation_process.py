@@ -47,7 +47,7 @@ class NavigationProcessManagerTest(unittest.TestCase):  # 覆盖导航 launch �
             manager.stop()  # 停止假进程并释放日志句柄。
 
         command_text = created_commands[0][0][2]  # bash -lc 的第三个参数是真实命令文本。
-        self.assertIn("ros2 launch unitree_navigation_bringup navigation_g1.launch.py", command_text)  # 确认启动统一 bringup。
+        self.assertIn("ros2 launch unitree_navigation_bringup navigation_diff_car.launch.py", command_text)  # 确认启动统一 bringup。
         self.assertIn("map_dir:=/maps/lab_a", command_text)  # bringup 使用地图目录推导 localizer/topology。
         self.assertIn("topology_file:=/maps/lab_a/topology.json", command_text)  # 确认传入地图绑定拓扑文件。
         self.assertIn("start_localizer:=true", command_text)  # managed 模式下 bringup 负责启动 localizer。
@@ -120,7 +120,7 @@ class NavigationProcessManagerTest(unittest.TestCase):  # 覆盖导航 launch �
         self.assertIn("topo_nav_params_file:=/tmp/custom_topo.yaml", command_text)
         self.assertNotIn(" params_file:=/tmp/custom_topo.yaml", command_text)
 
-    def test_default_bridge_start_enables_supervisor_gate(self):  # 默认启动 bridge 时必须经过独立 supervisor。
+    def test_default_diff_car_keeps_supervisor_without_unitree_bridge(self):  # 默认启动 bridge 时必须经过独立 supervisor。
         created_commands = []
 
         def fake_popen(command, **kwargs):
@@ -147,7 +147,15 @@ class NavigationProcessManagerTest(unittest.TestCase):  # 覆盖导航 launch �
 
         command_text = created_commands[0][0][2]
         self.assertIn("start_safety_supervisor:=true", command_text)
-        self.assertIn("start_bridge:=true", command_text)
+        self.assertIn("start_bridge:=false", command_text)
+
+
+    def test_explicit_legacy_profile_still_allows_requested_bridge(self):
+        config = NavigationLaunchConfig(
+            map_path="/maps/lab/pgo_global_map.pcd",
+            launch_file="navigation_g1.launch.py", start_g1_bridge=True).normalized()
+        self.assertEqual(config.launch_file, "navigation_g1.launch.py")
+        self.assertTrue(config.start_g1_bridge)
 
 
 if __name__ == "__main__":  # 允许直接运行本测试文件。

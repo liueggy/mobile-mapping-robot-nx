@@ -27,7 +27,7 @@ class RelocalizationLaunchConfig:  # 表示一次重定位 launch 的可调选�
     map_path: str  # localizer 要加载的 PCD 地图完整路径。
     use_localizer_rviz: bool = False  # 是否打开本机 RViz；机器狗部署默认关闭。
     use_sim_time: bool = False  # 是否使用仿真时间。
-    robot_profile: str = "g1"  # 终端和 Web 共用的 localizer/runtime_profiles 配置名。
+    robot_profile: str = "diff_car"  # 终端和 Web 共用的 localizer/runtime_profiles 配置名。
 
     def normalized(self) -> "RelocalizationLaunchConfig":  # 返回校验后的安全配置。
         return RelocalizationLaunchConfig(  # 构造新对象，避免修改调用方实例。

@@ -36,6 +36,7 @@ def _navigation_setup(context):
         LaunchConfiguration("start_safety_supervisor").perform(context),
         LaunchConfiguration("start_local_planner").perform(context),
         LaunchConfiguration("start_bridge").perform(context),
+        robot_profile=robot_profile,
     )
 
     use_sim_time = LaunchConfiguration("use_sim_time")
@@ -99,6 +100,13 @@ def _navigation_setup(context):
             [FindPackageShare("unitree_topo_nav"), "config", topo_nav_params]
         )
         bridge_argument = f"start_{robot_profile}_bridge"
+        topo_arguments = {
+            "use_sim_time": use_sim_time,
+            "topology_file": topology_file_value,
+            "params_file": topo_nav_params_value,
+        }
+        if robot_profile != "diff_car":
+            topo_arguments[bridge_argument] = "false"
         actions.append(
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
@@ -106,12 +114,7 @@ def _navigation_setup(context):
                         [FindPackageShare("unitree_topo_nav"), "launch", topo_nav_launch]
                     )
                 ),
-                launch_arguments={
-                    "use_sim_time": use_sim_time,
-                    "topology_file": topology_file_value,
-                    "params_file": topo_nav_params_value,
-                    bridge_argument: "false",
-                }.items(),
+                launch_arguments=topo_arguments.items(),
             )
         )
 
@@ -134,7 +137,7 @@ def _navigation_setup(context):
 def generate_launch_description():
     return LaunchDescription(
         [
-            DeclareLaunchArgument("robot_profile", default_value="g1"),
+            DeclareLaunchArgument("robot_profile", default_value="diff_car"),
             DeclareLaunchArgument("map_dir", default_value=""),
             DeclareLaunchArgument("map_basename", default_value="pgo_global_map"),
             DeclareLaunchArgument("topology_file", default_value=""),
@@ -143,7 +146,7 @@ def generate_launch_description():
             DeclareLaunchArgument("start_topo_nav", default_value="true"),
             DeclareLaunchArgument("start_safety_supervisor", default_value="true"),
             DeclareLaunchArgument("start_local_planner", default_value="false"),
-            DeclareLaunchArgument("start_bridge", default_value="true"),
+            DeclareLaunchArgument("start_bridge", default_value="false"),
             DeclareLaunchArgument("safety_profile", default_value="test"),
             DeclareLaunchArgument("use_sim_time", default_value="false"),
             OpaqueFunction(function=_navigation_setup),

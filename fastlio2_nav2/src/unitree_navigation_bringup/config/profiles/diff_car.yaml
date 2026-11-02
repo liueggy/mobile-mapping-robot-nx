@@ -1,0 +1,32 @@
+# Diff_Car独立配置；复制自当前A2试验配置，数值沿用而非重新标定。
+# C50C车体550x550 mm、差速低速设置已录入；雷达外参/盲区/定位与停障阈值仍须实测。
+robot_profile: diff_car
+default_start:
+  localizer: true
+  topo_nav: true
+  bridge: false
+  safety_supervisor: true
+  local_planner: false
+localizer:
+  launch_file: localizer_launch.py
+  map_basename: pgo_global_map
+topo_nav:
+  launch_file: topo_nav_diff_car.launch.py
+  params_file: topo_nav_diff_car.yaml
+bridge:
+  launch_file: ''
+  managed_by: c50c-serial.service
+safety:
+  profile: test
+  thresholds_calibrated: false
+  localization_quality:
+    mode: enforce
+  pose_continuity:
+    mode: enforce
+  obstacle:
+    mode: enforce
+  system_health:
+    mode: enforce
+display_name: Diff_Car
+motion_backend: c50c
+drive_type: differential

@@ -25,10 +25,10 @@ def _validate_simple_file(name: str) -> str:  # 校验来自前端的简单文�
 @dataclass
 class NavigationLaunchConfig:  # 表示一次拓扑导航 launch 的可调选项。
     map_path: str  # 选中地图的 PCD 完整路径；供上层记录和 localizer 使用。
-    launch_file: str = "navigation_g1.launch.py"  # unitree_navigation_bringup 包里的 profile launch 文件。
+    launch_file: str = "navigation_diff_car.launch.py"  # unitree_navigation_bringup 包里的 profile launch 文件。
     map_basename: str = "pgo_global_map"  # 传给 bringup/localizer 的地图 basename。
     start_localizer: bool = True  # managed 模式由 bringup 同一 launch 启动 localizer。
-    start_g1_bridge: bool = True  # 是否启动 Unitree 速度桥；实机导航需为 true，否则 /cmd_vel 不下发到运动 SDK。
+    start_g1_bridge: bool = False  # 旧Unitree桥开关；Diff_Car默认false，独立C50C服务处理输出。
     start_scan_clear: bool = True  # 兼容字段；自定义拓扑导航第一版不启动 scan_clear。
     nav2_autostart: bool = False  # 兼容字段；自定义拓扑导航不使用 Nav2 生命周期。
     use_rviz: bool = False  # 兼容字段；自定义拓扑导航 launch 不启动 RViz。
@@ -162,7 +162,7 @@ class NavigationProcessManager:  # 管理 Web 触发的自定义拓扑导航 lau
             "ros2",  # ROS2 CLI。
             "launch",  # ROS2 launch 子命令。
             "unitree_navigation_bringup",  # 统一导航 bringup 包。
-            config.launch_file,  # 默认 navigation_g1.launch.py。
+            config.launch_file,  # 默认 navigation_diff_car.launch.py。
             f"map_dir:={config.map_dir()}",  # 地图目录，供 localizer 和 topology 推导使用。
             f"map_basename:={config.map_basename}",  # 地图 basename。
             f"use_sim_time:={_bool_arg(config.use_sim_time)}",  # 实机默认关闭 sim time；回放 rosbag 时再传 true。

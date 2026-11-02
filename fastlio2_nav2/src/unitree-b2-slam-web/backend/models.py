@@ -102,8 +102,8 @@ class NavigationConfig(BaseModel):
         default="managed",
         description="managed 由 Web 启动并管理 localizer；external 连接终端/RViz 已启动的唯一 localizer",
     )
-    robot_profile: str = Field(default="a2", description="localizer/runtime_profiles 下的共享运行 Profile 名称")
-    start_g1_bridge: bool = Field(default=True, description="是否启动当前机器人型号对应的 Unitree 速度桥；为 true 时 bringup 同步启动 Task 12 supervisor")
+    robot_profile: str = Field(default="diff_car", description="localizer/runtime_profiles 下的共享运行 Profile 名称")
+    start_g1_bridge: bool = Field(default=False, description="旧Unitree车型的桥开关；Diff_Car必须false，C50C串口桥由独立服务管理")
     start_scan_clear: bool = Field(default=True, description="兼容旧字段；自定义拓扑导航第一版不启动 scan_clear")
     nav2_autostart: bool = Field(default=False, description="兼容旧字段；自定义拓扑导航不使用 Nav2 生命周期")
     use_rviz: bool = Field(default=False, description="兼容旧字段；机器狗 Web 部署默认关闭")
@@ -297,9 +297,9 @@ class MappingConfig(BaseModel):
     use_lio: bool = Field(default=True, description="是否随 PGO 一起启动 FAST-LIO")
     frontend_visualization: bool = Field(default=True, description="是否启用 Web 前端实时可视化")
     rviz: bool = Field(default=False, description="是否启动本机 RViz；机器狗部署默认关闭")
-    lio_config_file: str = Field(default="fastlio_g1.yaml", description="fastlio2/config 下的 FAST-LIO 配置文件名")
-    robot_profile: str = Field(default="a2", description="机器人型号 profile，用于推导 lio/pgo 配置文件名")
-    pgo_config_file: str = Field(default="pgo_g1.yaml", description="pgo/config 下的 PGO 配置文件名")
+    lio_config_file: str = Field(default="", description="fastlio2/config 下的 FAST-LIO 配置文件名")
+    robot_profile: str = Field(default="diff_car", description="机器人型号 profile，用于推导 lio/pgo 配置文件名")
+    pgo_config_file: str = Field(default="", description="pgo/config 下的 PGO 配置文件名")
 
 
 class RelocalizationConfig(BaseModel):
@@ -315,7 +315,7 @@ class RelocalizationConfig(BaseModel):
     yaw: Optional[float] = None
     use_localizer_rviz: bool = Field(default=False, description="是否启动本机 localizer RViz；机器狗部署默认关闭")
     use_sim_time: bool = Field(default=False, description="是否使用仿真时间")
-    robot_profile: str = Field(default="a2", description="localizer/runtime_profiles 下的共享运行 Profile 名称")
+    robot_profile: str = Field(default="diff_car", description="localizer/runtime_profiles 下的共享运行 Profile 名称")
 
 
 class VisualizationConfig(BaseModel):

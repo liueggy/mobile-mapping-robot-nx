@@ -13,7 +13,7 @@ class SlamWebConfig:  # Web 控制台自己的地图和 launch 默认配置。
     project_root: Path  # unitree-b2-slam-web 项目根目录。
     map_root: Path  # 默认地图根目录。
     global_map_name: str = "pgo_global_map.pcd"  # PGO 全局 PCD 文件名。
-    navigation_launch_file: str = "navigation_g1.launch.py"  # 默认统一导航 bringup launch 文件。
+    navigation_launch_file: str = "navigation_diff_car.launch.py"  # 默认统一导航 bringup launch 文件。
     map_basename: str = "pgo_global_map"  # PCD/YAML/PGM 共享的基础文件名。
 
     @property
@@ -60,7 +60,7 @@ def load_slam_web_config(project_root: Path) -> SlamWebConfig:  # 从配置文�
         project_root=project_root,  # 保存项目根。
         map_root=map_root,  # 保存地图根。
         global_map_name=global_map_name,  # 保存全局 PCD 文件名。
-        navigation_launch_file=raw.get("navigation_launch_file", "navigation_g1.launch.py") or "navigation_g1.launch.py",  # 保存导航 launch。
+        navigation_launch_file=raw.get("navigation_launch_file", "navigation_diff_car.launch.py") or "navigation_diff_car.launch.py",  # 保存导航 launch。
         map_basename=map_basename,  # 保存基础名。
     )
 
@@ -72,7 +72,7 @@ class MapCatalog:  # 管理 Web 可见的地图文件夹。
         map_root: Optional[Path] = None,  # 可选地图根；测试可以注入。
         global_map_name: str = "pgo_global_map.pcd",  # PCD 文件名。
         map_basename: str = "pgo_global_map",  # PCD/YAML/PGM 基础名。
-        navigation_launch_file: str = "navigation_g1.launch.py",  # 默认统一导航 bringup launch。
+        navigation_launch_file: str = "navigation_diff_car.launch.py",  # 默认统一导航 bringup launch。
     ) -> None:
         self.project_root = Path(project_root).resolve()  # 保存项目根。
         self.map_root = Path(map_root or (self.project_root / "maps")).expanduser().resolve()  # 保存地图根。

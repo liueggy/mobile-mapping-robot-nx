@@ -120,7 +120,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "robot_profile",
-                default_value="g1",
+                default_value="diff_car",
                 description="Shared runtime profile under localizer/config/runtime_profiles.",
             ),
             DeclareLaunchArgument(

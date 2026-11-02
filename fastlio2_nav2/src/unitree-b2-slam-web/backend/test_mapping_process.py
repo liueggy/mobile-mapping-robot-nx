@@ -32,7 +32,7 @@ class MappingProcessManagerTest(unittest.TestCase):  # 覆盖建图 launch 管�
             src_root = Path(tmp_dir) / "src"  # 模拟 ROS 工作空间 src。
             config_dir = src_root / "fastlio2" / "config"  # 模拟 FAST-LIO 配置目录。
             config_dir.mkdir(parents=True)  # 创建配置目录。
-            (config_dir / "fastlio_g1.yaml").write_text(  # 写入只含 viz 参数的测试 YAML。
+            (config_dir / "fastlio_diff_car.yaml").write_text(  # 写入只含 viz 参数的测试 YAML。
                 "visual_publish_period: 0.25\nvisual_cloud_resolution: 0.45\n",
                 encoding="utf-8",
             )
@@ -50,7 +50,7 @@ class MappingProcessManagerTest(unittest.TestCase):  # 覆盖建图 launch 管�
             manager.stop()  # 关闭假进程并释放日志句柄。
 
         command_text = created_commands[0][0][2]  # bash -lc 的第三个参数是真实命令文本。
-        self.assertIn("ros2 launch pgo pgo_g1.launch.py", command_text)  # 确认启动 G1 PGO launch。
+        self.assertIn("ros2 launch pgo pgo_diff_car.launch.py", command_text)  # 确认启动 G1 PGO launch。
         self.assertIn("rviz:=false", command_text)  # 确认默认关闭本机 RViz，显示交给前端。
         self.assertEqual(state.pid, 1234)  # 确认保存了建图进程 pid。
         self.assertEqual(state.config.map_name, "demo")  # 确认记录了前端传入的地图名。
@@ -94,6 +94,21 @@ class MappingProcessManagerTest(unittest.TestCase):  # 覆盖建图 launch 管�
 
         self.assertTrue(stopped.was_running)  # 确认停止前进程存在。
         self.assertEqual(signals[0][0], 3333)  # 确认目标是 launch 进程组。
+
+
+    def test_api_defaults_select_diff_car_but_explicit_legacy_profile_derives_own_files(self):
+        from models import MappingConfig, NavigationConfig, RelocalizationConfig
+        self.assertEqual(MappingConfig().robot_profile, "diff_car")
+        self.assertEqual(NavigationConfig().robot_profile, "diff_car")
+        self.assertEqual(RelocalizationConfig().robot_profile, "diff_car")
+        self.assertFalse(NavigationConfig().start_g1_bridge)
+        for profile in ("diff_car", "g1", "go2", "a2"):
+            api = MappingConfig(robot_profile=profile)
+            runtime = MappingLaunchConfig(
+                robot_profile=api.robot_profile, lio_config_file=api.lio_config_file,
+                pgo_config_file=api.pgo_config_file).normalized()
+            self.assertEqual(runtime.lio_config_file, f"fastlio_{profile}.yaml")
+            self.assertEqual(runtime.pgo_config_file, f"pgo_{profile}.yaml")
 
 
 if __name__ == "__main__":  # 允许直接运行本测试文件。
