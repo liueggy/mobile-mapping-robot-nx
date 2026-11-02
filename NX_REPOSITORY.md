@@ -32,7 +32,7 @@ nx_deploy_reference 的 systemd / udev 文件是 /etc 的参考副本，不自�
 - C50C relay与桥接默认软件上限同步为0.15 m/s、0.4 rad/s；桥接仍拒绝超固件范围或非零其他轴，relay在裁剪前拒绝任意轴非有限数并清零整条指令。
 - 桥接可通过max_vx/max_wz启动参数调整软件上限，但不得超过固件0.7 m/s、1.0 rad/s；正常relay仍使用其脚本上限，调参须保持链路一致。
 - 本轮已在正式工作区重建导航包和底盘桥接包，用户执行服务重启后，实读桥接限速为0.15 m/s、0.4 rad/s；新导航二进制通过隔离输出话题验证尺寸和横移参数，未启动正常导航任务。以后修改仍需配套构建和重启，不能仅凭源码判断运行版本。
-- 离线回归：python3 c50c_ws/scripts/test_motion_limits.py；C++控制器测试见unitree_topo_nav/test/test_segment_controller.cpp。
+- 离线回归：python3 c50c_ws/tests/unit/test_motion_limits.py；C++控制器测试见unitree_topo_nav/test/test_segment_controller.cpp。
 
 ### 本轮验收边界
 - 6项Python离线检查、15项C++控制器测试通过，正式工作区两个包构建通过。
@@ -40,3 +40,32 @@ nx_deploy_reference 的 systemd / udev 文件是 /etc 的参考副本，不自�
 - 物理开关实际关闭后ready=0；持续2秒发送0.08 m/s测试输入时轮速保持为零，关闭状态禁止驱动通过。
 - 运动中关闭开关的瞬时停车响应时间未测量，地面负载、导航与障碍保护未验证。本轮结束已发零指令，未自动恢复物理开关。
 - 详细原始记录保存在板端nx_agent_runs，不纳入源码Git；本节仅记录验证结论与边界。
+
+## 第二轮：Web 到 C50C 的最终输出联锁（源码待部署）
+- 默认 Web 运动后端为 c50c，仅可通过服务端环境变量 SLAM_WEB_MOTION_BACKEND=unitree 显式选择旧 Unitree 后端，浏览器不能任意选择。C50C 模式启动导航会关闭 Unitree bridge，仍保留 supervisor。
+- 最终桥开机默认 motion_enabled=false。/c50c/set_motion_enabled（std_srvs/SetBool）停止时清目标并写零；串口不可用或立即写零失败时返回失败/未确认，禁止状态仍锁存。串口重连、物理使能变化不会解除人工禁止。
+- 恢复必须硬件ready，恢复和重复恢复均清旧目标。持续运行的导航随后产生新速度，可能立即运动；这个按钮不是导航暂停/恢复，更不是物理急停。
+- 最终串口桥的实际输入改为 /c50c/gated_cmd_vel（std_msgs/String 严格JSON：instance、generation、vx、wz）。旧 /c50c/cmd_vel Twist 保留为relay诊断输出，不再直接驱动串口；旧客户端需要通过relay，不能直接发Twist绕过联锁。
+- relay订阅 /c50c/motion_state，仅放行启用且新鲜状态下的上游速度；每次代次变化清缓存，并丢弃深度1队列中首个可能遗留的回调。后续速度附当前进程instance及generation，桥拒绝旧代次/旧进程消息。
+- relay不重复缓存非零速度，仅转发新输入；0.25秒断流后持续输出零。上游应持续发布（正常导航20Hz），单次非零输入不会长期保持。
+- /c50c/motion_state 为独立结构化JSON，严格四键instance/generation/enabled/ready。Web同时确认服务响应和同实例/同代次的状态回读；超过2.5秒无新状态显示未知，禁止恢复，但允许请求停止。恢复响应/回读不确认会再请求禁止输出，不能将网络失败表述为已确认物理停车。
+- 本联锁只控制UART3。蓝牙owner=4时不抢占其控制，不能声称Web能停止蓝牙运动；真正急停仍使用物理开关。
+- 测试：13项假串口门控回归、5项relay回调回归、6项原限速回归、79项Web后端测试通过；私有ROS域/话题+假UART集成验证通过；前端TypeScript/Vite构建通过（保留原大chunk警告）。
+- 未做本轮真实串口/车辆动作测试。下一步需在车轮架空、物理开关关闭时，协调部署bridge、relay与Web；旧新版本不能混作验收。先重启到默认禁止状态并核对，再单独授权验证按钮。不要直接停止/重启整个nav-system来“顺便”完成部署，以免启动其他组件。
+
+## 测试与临时材料位置
+- 底盘长期回归：c50c_ws/tests/unit 与 tests/integration，入口见 c50c_ws/tests/README.md。
+- c50c_ws/scripts 只放实际运行工具；导航和Web已有模块测试保持原位，不做无收益的大搬迁。
+- 一次性脚本、结果、报告与代码阅读输出按任务存入 nx_agent_runs，Git忽略；构建目录和备份保留原路径，索引见 nx_agent_runs/README.md。
+- 隔离worktree保留，不自动删除未提交改动；它们是各任务快照，不应与当前主工作区双向混改。
+
+## 独立 Diff_Car 配置与中文诊断（源码待部署）
+- 内部ID为diff_car，界面显示Diff_Car。建图/定位/导航使用独立fastlio_diff_car、pgo_diff_car、localizer_diff_car、topo_nav_diff_car及bringup/runtime profile；默认入口不再借用A2/G1。原车型文件保留。
+- Diff_Car继承本车已确认的0.15 m/s、0.4 rad/s、横移关闭、550 x 550 mm参数；定位、安全阈值和外参仍是待实测标定的起点，不因改名自动变成生产配置。
+- Diff_Car拒绝启动Unitree运动桥，必须保留supervisor，服务端运动后端必须为c50c。C50C最终输出联锁仍需按前一轮配套部署。
+- 界面显示启动请求记录、会话编号和配置文件；这些是实际发给launch的参数，不冒充已读取ROS运行值。进程未运行时明确标记。
+- 操作反馈中文化，details保留original_notice、稳定诊断code、trace_id、排查建议与启动上下文；页面可展开排查详情。
+- 停车TF错误保留外部总码兼容，同时输出STOPPED_TF细分原因、中文含义、已有观测和实际阈值；不把观察超时直接解释成真实跳变。状态机与安全阈值未因此放宽。
+- 实时安全数据超过2.5秒标过期；停止后原安全事件归档为历史，后续回调不复活旧红色状态。打点仍要求新鲜健康的TRACKING质量，不能以清提示替代保护。
+- Web日志默认落在~/nav_logs/operations，诊断日志diagnostics.jsonl使用5MiB轮转、3份备份，不再仅依赖/tmp；可用UNITREE_SLAM_LOG_DIR覆盖。诊断编号可在日志中检索。launch原始日志和诊断日志均不进入Git。
+- 部署需安装相关包新增配置并重建安全/导航包、重新启动配套Web及底盘；本轮源码集成不自动部署或启动导航。

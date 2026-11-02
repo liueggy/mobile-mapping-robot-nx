@@ -49,3 +49,9 @@ CodeGraph 路径 /home/a/.npm-global/bin/codegraph；主索引 /home/a/.codegrap
 本次 DeepSeek 读码报告正确指出缺少有限值校验，但错误声称 NaN 会原样通过；主 Agent 的离线函数测试已确认它变为 +0.7。此例说明模型报告需要核验，关键数值与安全行为不能凭文字推断验收。
 权限约束不等于完整 OS 沙箱；worker 文件责任范围仍靠任务合同和实际 diff 检查。只读角色不运行 Shell，Git/CodeGraph 输出可由主 Agent采集必要片段提供。
 本文件在 /home/a，可能被其下其他工程继承；只有 NX 项目任务应用其中模型、设备和仓库规则。worktree 使用前显式核对/携带本规则及 agent 配置；不要假定所有工具自动跨 worktree 加载。
+## 测试和临时材料管理
+- 底盘正式回归放 c50c_ws/tests/unit 与 tests/integration；scripts 只保留运行工具。导航/Web沿用各模块现有测试布局。
+- 优先扩展已有测试文件，仅对实际风险增加回归，不为每次改动生成独立脚本。普通单元检查与需要ROS的假硬件集成检查分开执行。
+- 一次性诊断、真实车辆验证工具放 nx_agent_runs/任务ID/tools；结果、日志和报告放 results，阅读上下文放 context，均不入Git。
+- 真实车辆测试不混入自动单元检查；每次仍须明确授权和确认现场条件。
+- 不随意移动含绝对路径/链接的构建目录，不清理有未提交改动的worktree。归档不删除历史材料；改路径时同步文档并保留迁移索引。
