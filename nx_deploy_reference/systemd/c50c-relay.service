@@ -1,0 +1,18 @@
+[Unit]
+Description=C50C velocity translator relay (/cmd_vel -> /c50c/cmd_vel)
+After=c50c-serial.service
+Wants=c50c-serial.service
+
+[Service]
+Type=simple
+User=a
+SupplementaryGroups=dialout
+Environment=PYTHONUNBUFFERED=1
+Environment=ROS_DOMAIN_ID=0
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && exec /usr/bin/python3 /home/a/c50c_ws/scripts/c50c_cmd_vel_relay.py'
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=Unitree A2 SLAM Nav System (Lidar + Web)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=forking
+User=a
+Group=a
+WorkingDirectory=/home/a
+# 调用你的启动脚本
+ExecStart=/home/a/start.sh
+# 调用你的停止脚本 (systemctl stop 时会执行)
+ExecStop=/home/a/stop.sh
+# 给脚本里的 sleep 留足时间，防止超时被杀
+TimeoutStartSec=120
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

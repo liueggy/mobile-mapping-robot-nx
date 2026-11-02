@@ -1,0 +1,18 @@
+[Unit]
+Description=C50C STM32 ROS 2 serial bridge (independent from nav-system)
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+User=a
+SupplementaryGroups=dialout
+WorkingDirectory=/home/a/c50c_ws
+Environment=PYTHONUNBUFFERED=1
+Environment=ROS_DOMAIN_ID=0
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source /home/a/c50c_ws/install/setup.bash && exec ros2 run c50c_chassis_bridge c50c_bridge --ros-args -p port:=/dev/c50c_stm32 -p cmd_topic:=/c50c/cmd_vel'
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>c50c_chassis_bridge</name>
+  <version>0.1.0</version>
+  <description>Jetson NX to C50C STM32 USART3 /cmd_vel bridge</description>
+  <maintainer email="operator@example.invalid">NX operator</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

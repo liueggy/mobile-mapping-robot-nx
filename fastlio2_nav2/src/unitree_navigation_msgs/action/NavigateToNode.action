@@ -1,0 +1,12 @@
+string target_node
+bool loop
+---
+bool success
+string message
+string[] planned_nodes
+---
+string state
+string current_node
+string target_node
+float32 distance_remaining
+uint32 obstacle_wait_count

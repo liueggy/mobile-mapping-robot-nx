@@ -1,0 +1,23 @@
+[
+  {
+    "name": "gtsam",
+    "path": "/home/a/3third/gtsam",
+    "origin": "https://github.com/borglab/gtsam.git",
+    "commit": "0b7ea8599b24b34223cdfe9f60ad85cce8f0bd36",
+    "status": ""
+  },
+  {
+    "name": "Livox-SDK2",
+    "path": "/home/a/3third/Livox-SDK2",
+    "origin": "https://github.com/Livox-SDK/Livox-SDK2.git",
+    "commit": "c0796f04c143143899c87a773d9f6b7136453c0b",
+    "status": ""
+  },
+  {
+    "name": "Sophus",
+    "path": "/home/a/3third/Sophus",
+    "origin": "https://github.com/strasdat/Sophus.git",
+    "commit": "d0b7315a0d90fc6143defa54596a3a95d9fa10ec",
+    "status": "?? cmake-3.28.3-linux-x86_64.sh"
+  }
+]

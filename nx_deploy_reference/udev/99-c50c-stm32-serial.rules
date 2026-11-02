@@ -1,0 +1,9 @@
+# C50C STM32 USB serial persistent link (ATTRS binds device hardware directly,
+# independent of usb_id ENV generation order; survives device replaces as long
+# as serial stays in the known set, and vendor:product fallback keeps the link
+# alive even if the serial is reflashed again)
+# Known module serials: 5C2C081195 (current), 5C2C081202 (earlier unit)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="5C2C081195", SYMLINK+="c50c_stm32", MODE:="0666", GROUP:="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="5C2C081202", SYMLINK+="c50c_stm32", MODE:="0666", GROUP:="dialout"
+# Fallback: any WCH 1a86:55d4 serial module still binds c50c_stm32
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", SYMLINK+="c50c_stm32", MODE:="0666", GROUP:="dialout"
