@@ -52,7 +52,7 @@ TLS 或反向代理域名也应加入 `C50C_CONTROL_ORIGINS`。
 {"type":"cmd","seq":1,"vx":100,"wz":200,"lease":"server-issued-lease"}
 ```
 
-- `vx` 单位 mm/s，范围 ±150；`wz` 单位 mrad/s，范围 ±400。拒绝非有限值、布尔值、超范围和重复/倒退序号。
+- `vx` 单位 mm/s，范围 ±500；`wz` 单位 mrad/s，范围 ±800。拒绝非有限值、布尔值、超范围和重复/倒退序号。
 - 每个会话序号重新开始。`claimed` 与 10Hz `telemetry` 提供 `lease`；只接受本机单调时钟签发后 250ms 内的 lease，拒绝 TCP 积压的过时命令。无需同步手机/NX 系统时钟。
 - 新指令一次发布到 `/c50c/manual_cmd_vel`，带桥接返回的 instance/generation，转换为 m/s、rad/s；不保存并定期重放上次非零速度。
 - `{"type":"release"}` 返回 `released` 与 `confirmed`；再次申请必须由用户操作。
@@ -68,3 +68,17 @@ python3 c50c_ws/tests/unit/test_control_gateway.py -v
 未安装 aiohttp 时只运行纯状态测试，并明确跳过 HTTP/WebSocket 测试。
 完整测试可在忽略目录的临时虚拟环境安装 aiohttp 再运行；测试使用假 ROS bridge，监听随机本机端口，不操作真实串口、运动话题或硬件服务。
 参考 [aiohttp WebSocket 文档](https://docs.aiohttp.org/en/stable/web_reference.html#websocketresponse) 与 [测试工具](https://docs.aiohttp.org/en/stable/testing.html)。
+
+## 手动速度与控制权排查（2026-11-02）
+手动遥控最大线速度500 mm/s（0.5 m/s），页面初始滑块仍为150 mm/s，可主动调高。桥接manual_max_vx=0.5仅用于手动控制；导航max_vx和relay仍为0.15，角速度仍为0.4 rad/s。
+失联停车阈值未放宽：有效指令250ms、桥接手动指令350ms、遥测500ms；切后台释放。网关现在分别报告COMMAND_TIMEOUT、TELEMETRY_STALE或CONTROL_STATE_CHANGED并写服务日志，不能仅凭“需重新申请”认定是哪种原因。
+不申请网页手动控制时，ROS程序仍可在硬件ready且显式调用/c50c/set_motion_enabled=true成功后，经/cmd_vel→relay→带代次最终输入驱动；手动控制期间导航输入被隔离。旧/c50c/cmd_vel仅监测，任意串口直写程序可能争用设备，不推荐绕过桥接联锁。
+改动需重启桥接及网关后生效，本轮不自动发送运动指令。
+
+## 当前有效源码限速（2026-11-02更新）
+| 模式 | 线速度上限 | 角速度上限 |
+|---|---|---|
+| Diff_Car导航与ROS relay | 150 mm/s | 500 mrad/s（0.5 rad/s） |
+| 网页手动/蓝牙页面滑块 | 500 mm/s | 800 mrad/s（0.8 rad/s） |
+网页初始滑块仍为150 mm/s和400 mrad/s，需主动调高。桥接max_wz=0.5、manual_max_wz=0.8分别限幅，导航不可借手动上限提速；旧A2/G1/Go2配置不跟随修改。早期记录中的0.4是历史值，以本表为当前源码配置。
+本轮不放宽失联停车阈值，不自动重启服务；更高上限尚未实车验证。

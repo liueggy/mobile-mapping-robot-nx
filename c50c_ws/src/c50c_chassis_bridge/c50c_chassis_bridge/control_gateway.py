@@ -26,7 +26,7 @@ def parse_command(data, previous_seq):
         raise ValueError("控制指令无效")
     if data["seq"] <= previous_seq:
         raise ValueError("控制指令已过期")
-    for key, limit in (("vx", 150), ("wz", 400)):
+    for key, limit in (("vx", 500), ("wz", 800)):
         value = data[key]
         if type(value) not in (float, int) or not math.isfinite(value) or abs(value) > limit:
             raise ValueError("速度超出范围")
@@ -315,12 +315,24 @@ class Gateway:
                 continue
             telemetry, at, epoch, epoch_at = self.bridge.snapshot()
             telemetry_fresh = bool(telemetry.get("fresh")) and time.monotonic() - at < 0.5
-            if self.session.epoch is not None and (self.session.expired()
-                    or not telemetry_fresh or not self.session.compatible(epoch, epoch_at)):
+            reason = None
+            if self.session.epoch is not None:
+                now = time.monotonic()
+                if self.session.expired():
+                    age = now - self.session.last_command if self.session.last_command is not None else None
+                    reason = ("COMMAND_TIMEOUT", f"有效指令中断{age:.3f}秒（上限{LEASE_SEC:.2f}秒）" if age is not None else "尚未收到有效指令")
+                elif not telemetry_fresh:
+                    reason = ("TELEMETRY_STALE", f"底盘遥测过期或无效，接收间隔{now-at:.3f}秒")
+                elif not self.session.compatible(epoch, epoch_at):
+                    reason = ("CONTROL_STATE_CHANGED", "底盘未就绪、输出被禁止或控制代次变化")
+            if reason is not None:
+                import logging
+                logging.getLogger(__name__).warning("manual control released: %s %s", *reason)
                 await self.release(ws)
                 if not ws.closed:
                     try:
-                        await asyncio.wait_for(ws.send_json({"type": "error", "message": "控制已停止，请重新申请"}), 0.1)
+                        await asyncio.wait_for(ws.send_json({"type": "error", "code": reason[0],
+                            "message": reason[1] + "；已停车并释放控制，请确认原因后重新申请"}), 0.1)
                     except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                         await ws.close()
             telemetry.update(type="telemetry", fresh=telemetry_fresh)

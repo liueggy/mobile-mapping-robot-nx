@@ -41,8 +41,11 @@ class BridgeState:
     use_twist_stamped = False
     ready = True
     motion_enabled = True
+    manual_active = False
+    manual_max_vx = 0.5
     max_vx = 0.15
-    max_wz = 0.4
+    max_wz = 0.5
+    manual_max_wz = 0.8
     def __init__(self):
         self.target_vx = self.target_wz = 0.1
         self.last_cmd_at = None
@@ -59,8 +62,8 @@ LOGIC["time"] = __import__("time")
 
 class MotionLimits(unittest.TestCase):
     def test_relay_caps_both_directions(self):
-        self.assertEqual(LOGIC["sanitize"](message(0.6, 0.9)), (0.15, 0.4))
-        self.assertEqual(LOGIC["sanitize"](message(-0.6, -0.9)), (-0.15, -0.4))
+        self.assertEqual(LOGIC["sanitize"](message(0.6, 0.9)), (0.15, 0.5))
+        self.assertEqual(LOGIC["sanitize"](message(-0.6, -0.9)), (-0.15, -0.5))
         self.assertEqual(LOGIC["sanitize"](message(0.1, 0.2)), (0.1, 0.2))
 
     def test_nonfinite_in_any_axis_clears_entire_command(self):
@@ -82,7 +85,18 @@ class MotionLimits(unittest.TestCase):
             state = BridgeState()
             LOGIC["on_cmd_vel"](state, message(sign * 0.6, sign * 0.9))
             self.assertEqual((state.target_vx, state.target_wz),
-                             (sign * 0.15, sign * 0.4))
+                             (sign * 0.15, sign * 0.5))
+
+    def test_manual_cap_is_separate_from_navigation_cap(self):
+        state = BridgeState()
+        state.manual_active = True
+        LOGIC["on_cmd_vel"](state, message(0.6,0.9))
+        self.assertEqual(state.target_vx,0.5)
+        self.assertEqual(state.target_wz,0.8)
+        state.manual_active = False
+        LOGIC["on_cmd_vel"](state, message(0.6,0.9))
+        self.assertEqual(state.target_vx,0.15)
+        self.assertEqual(state.target_wz,0.5)
 
     def test_bridge_still_rejects_out_of_firmware_range(self):
         state = BridgeState()
@@ -90,7 +104,7 @@ class MotionLimits(unittest.TestCase):
         self.assertEqual((state.target_vx, state.target_wz), (0.0, 0.0))
 
     def test_profile_limits_and_geometry(self):
-        p = ROOT / "fastlio2_nav2/src/unitree_topo_nav/config/topo_nav_a2.yaml"
+        p = ROOT / "fastlio2_nav2/src/unitree_topo_nav/config/topo_nav_diff_car.yaml"
         c = yaml.safe_load(p.read_text())["/**"]["ros__parameters"]
         self.assertFalse(c["allow_strafe"])
         self.assertEqual(c["max_vy"], 0)

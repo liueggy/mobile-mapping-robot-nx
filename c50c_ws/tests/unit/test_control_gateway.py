@@ -34,6 +34,12 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.session.command(self.cmd()),
                          dict(instance="a" * 32, generation=2, vx=.15, wz=-.4))
 
+    def test_manual_500_mmps_is_accepted_and_converted(self):
+        self.assertEqual(self.session.command(self.cmd(vx=500))["vx"],0.5)
+
+    def test_manual_800_mradps_is_accepted_and_converted(self):
+        self.assertEqual(self.session.command(self.cmd(wz=800))["wz"],0.8)
+
     def test_replay_is_rejected(self):
         self.session.command(self.cmd())
         with self.assertRaises(ValueError):
@@ -41,7 +47,7 @@ class SessionTests(unittest.TestCase):
 
     def test_nonfinite_bool_and_overspeed_rejected(self):
         for field, value in (("vx", math.nan), ("wz", math.inf), ("vx", True),
-                             ("vx", 151), ("wz", -401), ("seq", True), ("seq", -1)):
+                             ("vx", 501), ("wz", -801), ("seq", True), ("seq", -1)):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 self.session.command(self.cmd(**{field: value}))
 

@@ -68,7 +68,9 @@ class C50CBridge(Node):
         self.declare_parameter("gated_cmd_topic", "/c50c/gated_cmd_vel")
         self.declare_parameter("baud", 115200)
         self.declare_parameter("max_vx", 0.15)
-        self.declare_parameter("max_wz", 0.4)
+        self.declare_parameter("manual_max_vx", 0.5)
+        self.declare_parameter("max_wz", 0.5)
+        self.declare_parameter("manual_max_wz", 0.8)
         self.declare_parameter("cmd_timeout_sec", 0.3)
         self.declare_parameter("feedback_timeout_sec", 0.5)
         self.declare_parameter("reconnect_sec", 2.0)
@@ -76,7 +78,13 @@ class C50CBridge(Node):
         self.port = str(self.get_parameter("port").value)
         self.baud = int(self.get_parameter("baud").value)
         self.max_vx = float(self.get_parameter("max_vx").value)
+        self.manual_max_vx = float(self.get_parameter("manual_max_vx").value)
+        if not math.isfinite(self.manual_max_vx) or not 0 < self.manual_max_vx <= 0.7:
+            raise ValueError("manual_max_vx须为正有限数且不超过固件0.7 m/s")
         self.max_wz = float(self.get_parameter("max_wz").value)
+        self.manual_max_wz = float(self.get_parameter("manual_max_wz").value)
+        if not math.isfinite(self.manual_max_wz) or not 0 < self.manual_max_wz <= 1.0:
+            raise ValueError("manual_max_wz须为正有限数且不超过固件1.0 rad/s")
         if (not math.isfinite(self.max_vx) or not 0 < self.max_vx <= 0.7
                 or not math.isfinite(self.max_wz) or not 0 < self.max_wz <= 1.0):
             raise ValueError("max_vx/max_wz 必须为正有限数，且不超过固件 0.7 m/s、1.0 rad/s")
@@ -199,8 +207,10 @@ class C50CBridge(Node):
             self.clear_cmd()
             return
         # Apply the software limit even for clients bypassing the relay.
-        self.target_vx = max(-self.max_vx, min(self.max_vx, msg.linear.x))
-        self.target_wz = max(-self.max_wz, min(self.max_wz, msg.angular.z))
+        vx_limit = self.manual_max_vx if self.manual_active else self.max_vx
+        self.target_vx = max(-vx_limit, min(vx_limit, msg.linear.x))
+        wz_limit = self.manual_max_wz if self.manual_active else self.max_wz
+        self.target_wz = max(-wz_limit, min(wz_limit, msg.angular.z))
         self.last_cmd_at = time.monotonic()
 
     def motion_state(self):

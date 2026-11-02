@@ -59,7 +59,9 @@ def make_bridge():
     b.manual_active = False
     b.manual_last_cmd_at = None
     b.publish_telemetry = lambda now: None
-    b.max_vx, b.max_wz = 0.15, 0.4
+    b.max_vx, b.max_wz = 0.15, 0.5
+    b.manual_max_wz = 0.8
+    b.manual_max_vx = 0.5
     b.cmd_timeout = 0.3
     b.reconnect_sec = 2.0
     b.motion_enabled, b.motion_generation, b.motion_instance = False, 0, "a"*32

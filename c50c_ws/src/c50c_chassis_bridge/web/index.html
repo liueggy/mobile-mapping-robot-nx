@@ -32,7 +32,7 @@
 </div></section>
 <section class="controls" aria-labelledby="control-heading"><div class="control-head"><h2 id="control-heading">控制</h2><button id="btnControlMode" class="mode-button" aria-pressed="false">切换摇杆</button></div>
 <div class="control-surface"><div class="dpad" id="dpad"><span></span><button class="dbtn" data-jx="0" data-jy="-1" aria-label="前进"><svg viewBox="0 0 24 24"><path d="m12 5 9 13H3Z"/></svg></button><span></span><button class="dbtn" data-jx="-1" data-jy="0" aria-label="左转"><svg viewBox="0 0 24 24"><path d="m5 12 13-9v18Z"/></svg></button><button class="dbtn stop" data-stop="1" aria-label="停止">■</button><button class="dbtn" data-jx="1" data-jy="0" aria-label="右转"><svg viewBox="0 0 24 24"><path d="m19 12-13 9V3Z"/></svg></button><span></span><button class="dbtn" data-jx="0" data-jy="1" aria-label="后退"><svg viewBox="0 0 24 24"><path d="m12 19-9-13h18Z"/></svg></button><span></span></div><div id="stick" hidden aria-label="方向摇杆"><div id="knob"></div></div></div>
-<div class="limit-group"><label class="limit"><span class="limit-head"><span>前进上限</span><span><output id="maxvv">150</output> <small>mm/s</small></span></span><input id="maxv" type="range" min="30" max="150" step="10" value="150" aria-label="前进速度上限"></label><label class="limit"><span class="limit-head"><span>转向上限</span><span><output id="maxwv">400</output> <small>mrad/s</small></span></span><input id="maxw" type="range" min="100" max="400" step="25" value="400" aria-label="转向速度上限"></label></div>
+<div class="limit-group"><label class="limit"><span class="limit-head"><span>前进上限</span><span><output id="maxvv">150</output> <small>mm/s</small></span></span><input id="maxv" type="range" min="30" max="500" step="10" value="150" aria-label="前进速度上限"></label><label class="limit"><span class="limit-head"><span>转向上限</span><span><output id="maxwv">400</output> <small>mrad/s</small></span></span><input id="maxw" type="range" min="100" max="800" step="25" value="400" aria-label="转向速度上限"></label></div>
 <div class="control-actions"><button id="btnRelease" class="button" disabled>释放控制</button><button id="btnRearm" class="button" disabled>申请控制</button></div>
 </section>
 </div>
@@ -41,7 +41,7 @@
 <script>
 "use strict";
 var $=function(id){return document.getElementById(id);};
-var SVC_UUID="0000ffe0-0000-1000-8000-00805f9b34fb",MAXV=150,MAXW=400;
+var SVC_UUID="0000ffe0-0000-1000-8000-00805f9b34fb",MAXV=500,MAXW=800;
 var mode='ble',connected=false,connecting=false,paused=true,claimed=false,jx=0,jy=0,maxV=150,maxW=400;
 var device=null,writeChar=null,notifyChar=null,socket=null,connectionEpoch=0,seq=0,latestLease=null,latestLeaseAt=0,blePending=null,bleWriting=false,bleDrain=null;
 var owner=0,ownerStatus=0,statusByte=0,lastRxAt=0,ownerAt=0,fresh=false,ready=false,enabled=false,rxBuf=new Uint8Array(0),keys={},heldPointer=null,stickOn=false;

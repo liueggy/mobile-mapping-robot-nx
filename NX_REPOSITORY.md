@@ -69,3 +69,8 @@ nx_deploy_reference 的 systemd / udev 文件是 /etc 的参考副本，不自�
 - 实时安全数据超过2.5秒标过期；停止后原安全事件归档为历史，后续回调不复活旧红色状态。打点仍要求新鲜健康的TRACKING质量，不能以清提示替代保护。
 - Web日志默认落在~/nav_logs/operations，诊断日志diagnostics.jsonl使用5MiB轮转、3份备份，不再仅依赖/tmp；可用UNITREE_SLAM_LOG_DIR覆盖。诊断编号可在日志中检索。launch原始日志和诊断日志均不进入Git。
 - 部署需安装相关包新增配置并重建安全/导航包、重新启动配套Web及底盘；本轮源码集成不自动部署或启动导航。
+
+## 当前分模式速度上限（2026-11-02）
+Diff_Car导航/ROS relay：0.15 m/s、0.5 rad/s；网页手动：0.5 m/s、0.8 rad/s。桥接按manual_active分别采用max_vx/max_wz与manual_max_vx/manual_max_wz，导航不能绕用手动上限。网页初始滑块仍为150 mm/s、400 mrad/s。原A2/G1/Go2参数不改。
+手机重新申请原因现在细分为COMMAND_TIMEOUT（250ms有效指令中断）、TELEMETRY_STALE、CONTROL_STATE_CHANGED并写服务日志；后台页面主动释放仍保留。不凭现象断言唯一根因，不放宽失联保护。
+本轮60项底盘回归、JS/Python语法和底盘包构建通过；未发送运动指令，更高上限尚未实车验证；未自动重启。前文0.4rad/s等内容属于历史记录，以本节为当前源码值。

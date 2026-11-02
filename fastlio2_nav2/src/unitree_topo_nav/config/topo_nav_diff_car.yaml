@@ -151,7 +151,7 @@
     # 速度上限，单位分别是 m/s、m/s、rad/s；直线段跟踪只用 x/wz，末端精调可用 x/y/wz。
     max_vx: 0.15
     max_vy: 0.0
-    max_wz: 0.4
+    max_wz: 0.5
 
     # 稳定行走后的最小输出；起步由 start_boost_vx 单独负责，不能再与 max_vx 设为同值。
     min_vx: 0.05
