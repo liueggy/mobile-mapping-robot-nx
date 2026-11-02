@@ -77,3 +77,11 @@ sudo systemctl start c50c-serial
 ```
 
 更换设备后**无需重新编译，无需编辑 Python、launch 或 service**。设备未插入时别名可能暂时不存在，这是正常的。规则仅固定设备名称，并不能证明 STM32 固件或通信协议正确；需要后续实机联调。
+
+## Web 输出联锁与新指令接口（本轮源码）
+默认禁止运动；硬件ready不等于软件输出已放行。Web通过 /c50c/set_motion_enabled 控制UART3联锁，并回读 /c50c/motion_state 的结构化状态。恢复清旧命令，硬件未ready时拒绝恢复；停止写零失败也不会返回已确认停车。
+桥不再订阅旧 /c50c/cmd_vel Twist。实际执行输入是 /c50c/gated_cmd_vel 的代次绑定JSON，只由配套relay生成。旧Twist话题现在仅作输出监测；不要直接向最终JSON话题手写指令。
+必须将bridge、relay、Web按同一版本部署。新relay无非零缓存重放，代次变化后首个输入丢弃，此后要求新鲜连续上游速度。联锁状态默认false并在串口重连后保持人工禁止。
+运行速度可能放行活动导航的新指令，不代表恢复暂停任务，也不影响蓝牙控制权。物理急停独立保留。
+
+原cmd_topic/use_twist_stamped参数仅保留旧服务配置兼容；实际输入话题由gated_cmd_topic控制，数据格式始终为带代次JSON。

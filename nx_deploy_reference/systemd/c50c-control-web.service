@@ -1,0 +1,22 @@
+[Unit]
+Description=C50C authenticated browser control gateway
+After=network.target c50c-serial.service
+Wants=c50c-serial.service
+
+[Service]
+Type=simple
+User=a
+WorkingDirectory=/home/a/c50c_ws
+# Required; keep this file out of Git and chmod 600. Missing token fails closed.
+EnvironmentFile=/home/a/.config/c50c-control-web.env
+Environment=ROS_DOMAIN_ID=0
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash -c 'source /opt/ros/humble/setup.bash && source /home/a/c50c_ws/install/setup.bash && exec ros2 run c50c_chassis_bridge c50c_control_web'
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

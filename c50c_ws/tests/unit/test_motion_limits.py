@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 RELAY = ROOT / "c50c_ws/scripts/c50c_cmd_vel_relay.py"
 BRIDGE = ROOT / "c50c_ws/src/c50c_chassis_bridge/c50c_chassis_bridge/bridge_node.py"
 
@@ -40,6 +40,7 @@ LOGIC = load_pure_logic()
 class BridgeState:
     use_twist_stamped = False
     ready = True
+    motion_enabled = True
     max_vx = 0.15
     max_wz = 0.4
     def __init__(self):

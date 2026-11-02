@@ -6,6 +6,7 @@
 /c50c_ws/*
 !/c50c_ws/src/
 !/c50c_ws/scripts/
+!/c50c_ws/tests/
 !/fastlio2_nav2/
 /fastlio2_nav2/*
 !/fastlio2_nav2/src/

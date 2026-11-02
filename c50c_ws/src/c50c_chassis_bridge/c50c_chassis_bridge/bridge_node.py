@@ -8,7 +8,9 @@ cmd_vel after reconnect/loss of ownership.
 Firmware: https://github.com/liueggy/c50c-diff-chassis/tree/Eggy
 """
 
+import json
 import math
+import uuid
 import struct
 import time
 from typing import Optional
@@ -18,6 +20,7 @@ from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import String
+from std_srvs.srv import SetBool
 
 try:
     import serial
@@ -62,6 +65,7 @@ class C50CBridge(Node):
         self.declare_parameter("port", "/dev/c50c_stm32")
         self.declare_parameter("cmd_topic", "/c50c/cmd_vel")
         self.declare_parameter("use_twist_stamped", False)
+        self.declare_parameter("gated_cmd_topic", "/c50c/gated_cmd_vel")
         self.declare_parameter("baud", 115200)
         self.declare_parameter("max_vx", 0.15)
         self.declare_parameter("max_wz", 0.4)
@@ -78,6 +82,7 @@ class C50CBridge(Node):
             raise ValueError("max_vx/max_wz 必须为正有限数，且不超过固件 0.7 m/s、1.0 rad/s")
         self.cmd_topic = str(self.get_parameter("cmd_topic").value)
         self.use_twist_stamped = bool(self.get_parameter("use_twist_stamped").value)
+        self.gated_cmd_topic = str(self.get_parameter("gated_cmd_topic").value)
         self.cmd_timeout = float(self.get_parameter("cmd_timeout_sec").value)
         self.feedback_timeout = float(self.get_parameter("feedback_timeout_sec").value)
         self.reconnect_sec = float(self.get_parameter("reconnect_sec").value)
@@ -86,6 +91,25 @@ class C50CBridge(Node):
         if self.cmd_timeout <= 0 or self.feedback_timeout <= 0 or self.reconnect_sec <= 0:
             raise ValueError("timeout/reconnect 参数必须大于零")
 
+        # Default callback group serializes service, subscription and timer.
+        # Manual inhibit is never cleared by serial reconnect or readiness changes.
+        self.motion_enabled = False
+        # Idle/released UART never competes with the Bluetooth controller.
+        self.uart_requested = False
+        self.manual_active = False
+        self.manual_last_cmd_at = None
+        self.acc = self.gyro = None
+        self.last_telemetry_publish = 0.0
+        self.motion_generation = 0
+        self.motion_instance = uuid.uuid4().hex
+        self.motion_state_pub = self.create_publisher(String, "/c50c/motion_state", 10)
+        self.motion_service = self.create_service(
+            SetBool, "/c50c/set_motion_enabled", self.set_motion_enabled)
+        self.manual_service = self.create_service(
+            SetBool, "/c50c/set_manual_control", self.set_manual_control)
+        self.manual_subscription = self.create_subscription(
+            String, "/c50c/manual_cmd_vel", self.on_manual_command, 1)
+        self.telemetry_pub = self.create_publisher(String, "/c50c/telemetry", 1)
         self.ser = None
         self.rx = bytearray()
         self.owner: Optional[int] = None
@@ -104,13 +128,14 @@ class C50CBridge(Node):
         self.last_diagnostic_at = 0.0
         self.last_log_at = {}
 
-        msg_type = TwistStamped if self.use_twist_stamped else Twist
-        self.subscription = self.create_subscription(msg_type, self.cmd_topic, self.on_cmd_vel, 10)
+        # Legacy Twist topic is diagnostic only; final actuator input requires an epoch.
+        self.subscription = self.create_subscription(
+            String, self.gated_cmd_topic, self.on_gated_command, 1)
         self.status_pub = self.create_publisher(String, "/c50c/bridge_status", 10)
         self.timer = self.create_timer(0.05, self.step)  # 20 Hz
         self.get_logger().info(
-            f"C50C 速度桥接启动：{self.cmd_topic} "
-            f"({msg_type.__name__}) -> {self.port} @ {self.baud} baud")
+            f"C50C 速度桥接启动：{self.gated_cmd_topic} "
+            f"(epoch-tagged JSON; startup inhibited) -> {self.port} @ {self.baud} baud")
 
     def warn_slow(self, key: str, msg: str, period: float = 5.0):
         now = time.monotonic()
@@ -122,6 +147,40 @@ class C50CBridge(Node):
         self.target_vx = 0.0
         self.target_wz = 0.0
         self.last_cmd_at = None
+
+    def on_manual_command(self, msg):
+        if not self.manual_active:
+            return
+        self.accept_epoch_command(msg)
+        if self.last_cmd_at is not None:
+            self.manual_last_cmd_at = self.last_cmd_at
+
+    def on_gated_command(self, msg):
+        if self.manual_active:
+            return  # Navigation and manual control never share an actuator input.
+        self.accept_epoch_command(msg)
+
+    def accept_epoch_command(self, msg):
+        try:
+            data = json.loads(msg.data)
+            if (not isinstance(data, dict)
+                    or set(data) != {"instance", "generation", "vx", "wz"}
+                    or data["instance"] != self.motion_instance
+                    or type(data["generation"]) is not int
+                    or data["generation"] != self.motion_generation
+                    or any(type(data[k]) not in (int, float) or not math.isfinite(data[k])
+                           for k in ("vx", "wz"))):
+                raise ValueError("invalid or old C50C command epoch")
+        except (TypeError, ValueError, OverflowError):
+            self.clear_cmd()
+            return
+        command = Twist()
+        command.linear.x, command.angular.z = float(data["vx"]), float(data["wz"])
+        if self.use_twist_stamped:
+            stamped = TwistStamped()
+            stamped.twist = command
+            command = stamped
+        self.on_cmd_vel(command)
 
     def on_cmd_vel(self, msg):
         if self.use_twist_stamped:
@@ -136,14 +195,137 @@ class C50CBridge(Node):
             self.warn_slow("invalid_cmd", "拒绝非法 /cmd_vel：仅允许 linear.x±0.7 与 angular.z±1.0，其他轴为零")
             return
         # Deliberately discard commands received before the safety gate is READY.
-        if not self.ready:
+        if not self.motion_enabled or not self.ready:
+            self.clear_cmd()
             return
         # Apply the software limit even for clients bypassing the relay.
         self.target_vx = max(-self.max_vx, min(self.max_vx, msg.linear.x))
         self.target_wz = max(-self.max_wz, min(self.max_wz, msg.angular.z))
         self.last_cmd_at = time.monotonic()
 
+    def motion_state(self):
+        return {"instance": self.motion_instance, "generation": self.motion_generation,
+                "enabled": self.motion_enabled, "ready": self.ready}
+
+    def publish_motion_state(self):
+        msg = String()
+        msg.data = json.dumps(self.motion_state())
+        self.motion_state_pub.publish(msg)
+
+    def acquire_uart(self):
+        """Bounded zero-only handshake, serialized with all node callbacks."""
+        self.uart_requested = True
+        end = time.monotonic() + 0.6
+        try:
+            while True:
+                now = time.monotonic()
+                if self.ser is None:
+                    self.open_serial(now)
+                if self.ser is not None:
+                    self.read_serial(now)
+                    self.update_ready(now)
+                    if self.is_ready(now):
+                        return True
+                    if (self.owner == 4 and self.owner_at is not None
+                            and now - self.owner_at < self.feedback_timeout):
+                        return False  # Never take over an active Bluetooth owner.
+                    self.write_frame(FRAME_ZERO)
+                if now >= end:
+                    return False
+                time.sleep(0.02)
+        except (OSError, serial.SerialException, ValueError) as exc:
+            self.close_serial(str(exc))
+            return False
+
+    def set_motion_enabled(self, request, response):
+        if request.data and self.manual_active:
+            response.success = False
+            response.message = "Manual controller owns the motion gate"
+            return response
+        if not request.data:
+            response.success = self.release_uart()
+            response.message = (json.dumps(self.motion_state()) if response.success
+                                else "Inhibited and relinquished locally; serial stop unconfirmed")
+            return response
+        self.clear_cmd()
+        self.motion_enabled = False
+        if not self.acquire_uart():
+            self.release_uart()
+            response.success = False
+            response.message = "C50C hardware is not ready; motion remains inhibited"
+            return response
+        self.motion_enabled = True
+        self.motion_generation += 1
+        self.publish_motion_state()
+        response.success = True
+        response.message = json.dumps(self.motion_state())
+        return response
+
+    def release_uart(self):
+        self.motion_enabled = False
+        self.manual_active = False
+        self.manual_last_cmd_at = None
+        self.uart_requested = False
+        self.motion_generation += 1
+        self.clear_cmd()
+        confirmed = self.ser is not None
+        try:
+            if self.ser is not None and self.owner == 3:
+                self.write_frame(FRAME_ZERO)
+                self.write_frame(FRAME_RELEASE)
+        except (OSError, serial.SerialException, ValueError) as exc:
+            confirmed = False
+            self.close_serial(str(exc))
+        self.publish_motion_state()
+        return confirmed
+
+    def set_manual_control(self, request, response):
+        if not request.data:
+            response.success = self.release_uart()
+            response.message = (json.dumps(self.motion_state()) if response.success
+                                else "Inhibited and relinquished locally; serial stop unconfirmed")
+            return response
+        # Repeated requests only perform the initial acquisition handshake.
+        if not self.manual_active:
+            self.clear_cmd()
+            self.motion_enabled = False
+            self.motion_generation += 1
+            self.manual_active = True
+            self.uart_requested = True
+            self.manual_last_cmd_at = time.monotonic()
+        if not self.is_ready(time.monotonic()):
+            response.success = False
+            response.message = "Waiting for UART ownership and hardware readiness"
+            return response
+        if not self.motion_enabled:
+            self.clear_cmd()
+            self.motion_generation += 1
+            self.motion_enabled = True
+            self.manual_last_cmd_at = time.monotonic()
+        self.publish_motion_state()
+        response.success = True
+        response.message = json.dumps(self.motion_state())
+        return response
+
+    def publish_telemetry(self, now):
+        if now - self.last_telemetry_publish < 0.1:
+            return
+        self.last_telemetry_publish = now
+        fresh = (self.telemetry_at is not None and self.owner_at is not None
+                 and now - self.telemetry_at < self.feedback_timeout
+                 and now - self.owner_at < self.feedback_timeout)
+        msg = String()
+        msg.data = json.dumps(dict(ready=self.ready, owner=self.owner,
+            state=self.control_state, status=self.telemetry_status,
+            voltage_v=self.voltage_v, left_mps=self.left_wheel_mps,
+            right_mps=self.right_wheel_mps, acc=self.acc, gyro=self.gyro,
+            fresh=fresh, enabled=self.motion_enabled), allow_nan=False)
+        self.telemetry_pub.publish(msg)
+
     def reset_feedback(self):
+        if self.manual_active and self.motion_enabled:
+            self.motion_enabled = False
+            self.motion_generation += 1
         self.rx.clear()
         self.owner = self.control_state = self.telemetry_status = None
         self.owner_at = self.telemetry_at = None
@@ -208,6 +390,8 @@ class C50CBridge(Node):
                 self.left_wheel_mps = left / 1000.0
                 self.right_wheel_mps = right / 1000.0
                 self.voltage_v = mv / 1000.0
+                self.acc = list(struct.unpack(">hhh", frame[8:14]))
+                self.gyro = list(struct.unpack(">hhh", frame[14:20]))
                 self.telemetry_at = now
         # Bound memory even in the presence of noise or malformed packets.
         if len(self.rx) > 1024:
@@ -244,6 +428,10 @@ class C50CBridge(Node):
         if new_ready:
             self.get_logger().info("底盘已就绪：owner=USART3、解锁、使能且双回传正常")
         else:
+            if self.manual_active and self.motion_enabled:
+                self.motion_enabled = False
+                self.motion_generation += 1
+                self.publish_motion_state()
             self.get_logger().warn("底盘不再就绪：清除旧速度，暂停发送非零指令")
 
     def write_frame(self, frame: bytes):
@@ -256,6 +444,7 @@ class C50CBridge(Node):
         if now - self.last_diagnostic_at < 1.0:
             return
         self.last_diagnostic_at = now
+        self.publish_motion_state()
         msg = String()
         status = self.telemetry_status
         msg.data = (f"ready={int(self.ready)} port={self.port} "
@@ -267,8 +456,12 @@ class C50CBridge(Node):
 
     def step(self):
         now = time.monotonic()
+        if (self.manual_active and self.manual_last_cmd_at is not None
+                and now - self.manual_last_cmd_at > (0.35 if self.motion_enabled else 2.5)):
+            self.release_uart()  # Independent of the network gateway process.
         self.open_serial(now)
         if self.ser is None:
+            self.publish_telemetry(now)
             self.publish_diagnostics(now)
             return
         try:
@@ -276,9 +469,14 @@ class C50CBridge(Node):
             self.update_ready(now)
             # Bluetooth owns the chassis: do not send UART3 zero heartbeats,
             # which would otherwise keep competing for control.
-            if (self.owner == 4 and self.owner_at is not None
+            if not self.uart_requested:
+                self.clear_cmd()
+            elif (self.owner == 4 and self.owner_at is not None
                     and now - self.owner_at < self.feedback_timeout):
                 self.clear_cmd()
+            elif not self.motion_enabled:
+                self.clear_cmd()
+                self.write_frame(FRAME_ZERO)
             elif (self.ready and self.last_cmd_at is not None
                   and now - self.last_cmd_at < self.cmd_timeout):
                 self.write_frame(encode_command(self.target_vx, self.target_wz))
@@ -287,6 +485,7 @@ class C50CBridge(Node):
                 self.write_frame(FRAME_ZERO)
         except (OSError, serial.SerialException, ValueError) as exc:
             self.close_serial(str(exc))
+        self.publish_telemetry(now)
         self.publish_diagnostics(now)
 
     def shutdown(self):
