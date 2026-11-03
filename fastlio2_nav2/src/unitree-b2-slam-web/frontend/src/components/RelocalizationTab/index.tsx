@@ -20,11 +20,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import { relocalizationAPI } from '../../services/api';
 import type { Feedback, RelocalizationConfig } from '../../types';
 
-const ROBOT_PROFILES = [
-  { value: 'g1', label: 'G1' },
-  { value: 'go2', label: 'Go2' },
-  { value: 'a2', label: 'A2' },
-];
+import { DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES } from '../../utils/diagnostics';
 
 interface RelocFeedbackDetails {
   pid?: number;
@@ -54,7 +50,7 @@ export default function RelocalizationTab() {
   const [saveRoot, setSaveRoot] = useState('');
   const [saveDir, setSaveDir] = useState('');
   const [mapPath, setMapPath] = useState('');
-  const [robotProfile, setRobotProfile] = useState<string>('g1');
+  const [robotProfile, setRobotProfile] = useState<string>(DEFAULT_ROBOT_PROFILE);
   const relocDetails = feedback?.details as RelocFeedbackDetails | undefined;
 
   const handleAddIndex = () => {

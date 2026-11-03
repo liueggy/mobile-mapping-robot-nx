@@ -45,6 +45,7 @@ class FrameProfileContractTest(unittest.TestCase):
 
     def test_all_robot_profiles_use_explicit_lidar_to_body_contract(self):
         expected_rpy = {
+            "diff_car": [0.0, 0.0, 0.0],
             "a2": [0.0, 0.0, 0.0],
             "g1": [math.pi, 0.0, 0.0],
             "go2": [0.0, 0.0, 0.0],

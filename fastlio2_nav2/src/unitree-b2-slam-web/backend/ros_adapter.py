@@ -2211,7 +2211,7 @@ class ROS2Adapter:
         )
 
     def _topo_nav_launch_file_for_profile(self, robot_profile: str) -> str:
-        profile = (robot_profile or "g1").strip()
+        profile = (robot_profile or "diff_car").strip()
         if not _SAFE_MAP_NAME.fullmatch(profile):
             raise ValueError(f"Invalid robot_profile: {robot_profile}")
         return f"navigation_{profile}.launch.py"

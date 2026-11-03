@@ -79,3 +79,38 @@ config/profiles/a2.yaml
 colcon build --packages-select unitree_navigation_bringup --cmake-args -DCMAKE_BUILD_TYPE=Debug
 ctest --test-dir build/unitree_navigation_bringup --output-on-failure
 ```
+
+
+## Diff_Car deployment checklist (2026-11-03)
+
+Diff_Car uses C50C differential drive. Keep `start_bridge:=false`; the UART
+bridge is owned by `c50c-serial.service`. The web mapping, standalone
+relocalization and managed navigation must select `robot_profile:=diff_car`.
+Frontend selectors share `frontend/src/utils/diagnostics.ts`.
+
+After adding/changing profile files, rebuild all consuming packages, not only LIO/PGO:
+
+```bash
+cd /home/a/fastlio2_nav2
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install --executor sequential --packages-select \
+  fastlio2 pgo localizer unitree_navigation_msgs unitree_nav_safety \
+  unitree_topo_nav unitree_navigation_bringup
+source install/setup.bash
+```
+
+Verify installed files: FAST-LIO launch/config; PGO launch/config;
+localizer config and `config/runtime_profiles/diff_car.yaml`;
+topology launch/config; navigation launch and `config/profiles/diff_car.yaml`.
+Run `test/test_bringup_contract.py` with this package on PYTHONPATH and
+`fastlio2/test/test_frame_profile_contract.py` in the ROS environment.
+
+At runtime, check the actual launch process, `/localizer/relocalize` and
+`/localizer/relocalize_check`, loaded PCD and current LIO messages. A successful
+HTTP start response alone is insufficient. Never start a second mapping or
+navigation session while the first is active. A new goal requires a successful
+localization lock and separate vehicle validation.
+
+The 0.55 m body dimensions and existing velocity limits are configured; sensor
+extrinsics, body filtering, obstacle thresholds and localization accuracy still
+require physical calibration. Successful installation is not calibration.

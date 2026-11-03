@@ -301,7 +301,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
         map_name: selectedMap.name,
         robot_profile: robotProfile,
         localizer_mode: localizerMode,
-        start_g1_bridge: true,
+        start_g1_bridge: robotProfile !== 'diff_car',
         use_sim_time: false,
       });
       setFeedback(response.data);

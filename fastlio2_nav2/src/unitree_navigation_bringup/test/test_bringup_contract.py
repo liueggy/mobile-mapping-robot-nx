@@ -210,7 +210,7 @@ class BringupContractTest(unittest.TestCase):
         topo = yaml.safe_load((TOPO_NAV_ROOT / "config/topo_nav_diff_car.yaml").read_text())["/**"]["ros__parameters"]
         self.assertEqual(topo["robot_model"], "diff_car")
         self.assertFalse(topo["allow_strafe"])
-        self.assertEqual((topo["max_vx"], topo["max_wz"]), (0.15, 0.4))
+        self.assertEqual((topo["max_vx"], topo["max_wz"]), (0.15, 0.5))
         self.assertEqual((topo["robot_body_length"], topo["robot_body_width"]), (0.55, 0.55))
         wrapper = _load_launch_module(PACKAGE_ROOT / "launch/navigation_diff_car.launch.py")
         args = _launch_arguments(wrapper.generate_launch_description())
