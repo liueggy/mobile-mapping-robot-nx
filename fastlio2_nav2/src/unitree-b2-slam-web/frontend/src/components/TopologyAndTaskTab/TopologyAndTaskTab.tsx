@@ -213,6 +213,14 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
     return () => window.clearInterval(interval);
   }, [active, loadPosition]);
 
+  const markTopologySaved = () => {
+    // Editing topology does not change the PCD. Keep its preview cache valid
+    // and avoid scanning every map as part of a node/edge save.
+    setMaps((current) => current.map((map) => (
+      map.name === selectedMapName ? { ...map, has_topology: true } : map
+    )));
+  };
+
   const handleClearMap = async () => {
     if (!selectedMapName) { return; }
     if (!window.confirm(`确认清空地图「${selectedMapName}」的全部拓扑点和边？`)) {
@@ -225,7 +233,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       const response = await topologyAPI.clearMap(selectedMapName);
       applyTopology([], []);
       setSuccess(response.data.notice);
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`清空拓扑失败：${getErrorMessage(err)}`);
     } finally {
@@ -241,7 +249,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       const response = await topologyAPI.deleteItem(name, selectedMapName);
       await reloadTopology();
       setSuccess(response.data.notice);
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`删除拓扑点失败：${getErrorMessage(err)}`);
     } finally {
@@ -257,7 +265,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       const response = await topologyAPI.deleteItem(name, selectedMapName);
       await reloadTopology();
       setSuccess(response.data.notice);
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`删除拓扑边失败：${getErrorMessage(err)}`);
     } finally {
@@ -278,7 +286,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       const response = await positionAPI.recordWaypoint(waypointName, connectFrom || null, selectedMapName);
       await reloadTopology();
       setSuccess(response.data.notice);
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`记录当前位置失败：${getErrorMessage(err)}`);
     } finally {
@@ -294,7 +302,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       const response = await topologyAPI.addEdge(edge, selectedMapName);
       await reloadTopology();
       setSuccess(response.data.notice);
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`添加拓扑边失败：${getErrorMessage(err)}`);
     } finally {
@@ -330,7 +338,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       }
       await reloadTopology();
       setSuccess('已按选中顺序生成拓扑边。');
-      await loadMaps();
+      markTopologySaved();
     } catch (err) {
       setError(`生成拓扑边失败：${getErrorMessage(err)}`);
     } finally {
