@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node as RclpyNode
@@ -189,26 +190,33 @@ class ROS2Adapter:
         if self.motion_backend not in ("c50c", "unitree"):
             raise ValueError("SLAM_WEB_MOTION_BACKEND must be c50c or unitree")
         self.motion_gate_state = MotionGateState()
+        # Keep control observations independent from expensive visualization callbacks.
+        # Retain the group on the adapter; serialize these state updates with each other.
+        self._state_callback_group = MutuallyExclusiveCallbackGroup()
         if self.motion_backend == "c50c":
             self.motion_gate_subscription = self.node.create_subscription(
-                String, "/c50c/motion_state", self._motion_gate_callback, 10)
+                String, "/c50c/motion_state", self._motion_gate_callback, 10,
+                callback_group=self._state_callback_group)
         self.safety_status_sub = self.node.create_subscription(
             NavigationSafetyStatus,
             "/topo_nav/safety_status",
             self._safety_status_callback,
             10,
+            callback_group=self._state_callback_group,
         )
         self.safety_event_sub = self.node.create_subscription(
             SafetyEvent,
             "/topo_nav/safety_event",
             self._safety_event_callback,
             10,
+            callback_group=self._state_callback_group,
         )
         self.localization_quality_sub = self.node.create_subscription(
             LocalizationQuality,
             "/localizer/quality",
             self._localization_quality_callback,
             10,
+            callback_group=self._state_callback_group,
         )
 
         # 保存当前拓扑导航 goal handle，后面 stop 时可以 cancel。
