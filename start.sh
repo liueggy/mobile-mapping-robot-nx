@@ -135,7 +135,7 @@ echo "[3/3] 正在启动 Web Frontend..."
 bash -c "
 cd $FRONTEND_DIR
 
-exec env VITE_API_BASE_URL=http://192.168.123.98:8000/api \
+exec env VITE_API_BASE_URL=/api \
 npm run dev -- --host 0.0.0.0
 " > "$LOG_DIR/frontend.log" 2>&1 &
 
