@@ -295,6 +295,7 @@ class TopologyRuntimeStateTest(unittest.TestCase):
             _write_map(maps_root, "map_a", "a1")
             adapter = self._adapter(maps_root)
             adapter._load_topology_context("map_a")
+            adapter.active_navigation_map_name = "map_a"
             adapter.navigation_safety = {
                 "state": "PROTECTIVE_STOP",
                 "fault_code": "SAFETY_LOCALIZATION_QUALITY_SUSPECT",
@@ -314,6 +315,53 @@ class TopologyRuntimeStateTest(unittest.TestCase):
             self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
             self.assertIn("safety state=PROTECTIVE_STOP", original_notice(feedback))
             self.assertNotIn("new_node", adapter.nodes)
+
+    def test_record_waypoint_rejects_wrong_or_unknown_runtime_map_without_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            maps_root = Path(tmp_dir) / "maps"
+            map_a = _write_map(maps_root, "map_a", "a1")
+            map_b = _write_map(maps_root, "map_b", "b1")
+            originals = {p: p.read_bytes() for p in (map_a / "topology.json", map_b / "topology.json")}
+            for runtime in ("map_a", None):
+                with self.subTest(runtime=runtime):
+                    adapter = self._adapter(maps_root)
+                    adapter._load_topology_context("map_a")
+                    adapter.active_navigation_map_name = runtime
+                    adapter.get_current_position = lambda: self.fail("wrong map must not query TF")
+                    result = adapter.record_waypoint("seq", "wrong", map_name="map_b")
+                    self.assertEqual(result.feedback, FeedbackStatus.FAILURE)
+                    self.assertEqual(adapter.topology_map_name, "map_a")
+                    self.assertNotIn("wrong", adapter.nodes)
+                    for path, content in originals.items():
+                        self.assertEqual(path.read_bytes(), content)
+
+    def test_record_waypoint_rejects_map_change_during_tf_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            maps_root = Path(tmp_dir) / "maps"
+            map_a = _write_map(maps_root, "map_a", "a1")
+            before = (map_a / "topology.json").read_bytes()
+            adapter = self._adapter(maps_root)
+            adapter.active_navigation_map_name = "map_a"
+            def lookup():
+                adapter.active_navigation_map_name = "map_b"
+                return SimpleNamespace(x=3.0,y=0.0,z=0.0,roll=0.0,pitch=0.0,yaw=0.0)
+            adapter.get_current_position = lookup
+            result = adapter.record_waypoint("seq", "new", map_name="map_a")
+            self.assertEqual(result.feedback, FeedbackStatus.FAILURE)
+            self.assertNotIn("new", adapter.nodes)
+            self.assertEqual((map_a / "topology.json").read_bytes(), before)
+
+    def test_record_waypoint_matching_runtime_map_still_saves(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            maps_root = Path(tmp_dir) / "maps"
+            map_a = _write_map(maps_root, "map_a", "a1")
+            adapter = self._adapter(maps_root)
+            adapter.active_navigation_map_name = "map_a"
+            adapter.get_current_position = lambda: SimpleNamespace(x=3.0,y=0.0,z=0.0,roll=0.0,pitch=0.0,yaw=0.0)
+            result = adapter.record_waypoint("seq", "new", map_name="map_a")
+            self.assertEqual(result.feedback, FeedbackStatus.SUCCESS)
+            saved = json.loads((map_a / "topology.json").read_text())
+            self.assertIn("new", [node["name"] for node in saved["nodes"]])
 
     def test_start_navigation_rejects_external_localizer_without_stopping_owned_relocalization(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

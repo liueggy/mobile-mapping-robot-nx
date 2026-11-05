@@ -1717,6 +1717,14 @@ class ROS2Adapter:
         if not name:
             return self._create_feedback(seq, False, "Waypoint name cannot be empty")
 
+        runtime_map = getattr(self, "active_navigation_map_name", None)
+        requested_map = map_name or self.topology_map_name or self.selected_map_name
+        if not runtime_map or requested_map != runtime_map:
+            return self._create_feedback(
+                seq, False, "当前定位地图与目标地图不一致或尚未确认，不能记录航点。",
+                {"code": "WAYPOINT_MAP_MISMATCH", "requested_map": requested_map,
+                 "active_map": runtime_map})
+
         try:
             self._ensure_topology_context(map_name)
         except Exception as e:
@@ -1803,6 +1811,13 @@ class ROS2Adapter:
                     "min_distance": spacing.min_distance,
                 },
             )
+
+        # TF查询期间运行地图可能已切换；保存前再次核对，不写入其他地图的位姿。
+        if (getattr(self, "active_navigation_map_name", None) != runtime_map
+                or self.topology_map_name != requested_map):
+            return self._create_feedback(
+                seq, False, "记录期间地图已切换，请重新确认定位后再记录。",
+                {"code": "WAYPOINT_MAP_CHANGED"})
 
         self.nodes[name] = node
 
