@@ -51,6 +51,11 @@ http.createServer(async (req,res)=>{
   }
   const started=scenario!=='idle',locked=['locked','unknown','ready','moving','failed','succeeded','canceled','timeout','rejected'].includes(scenario);
   if(u.pathname==='/api/status')return json({state:locked?5:0,state_name:locked?'LOCALIZATION_COMPLETE':'IDLE',node_count:2,edge_count:1,index:'mock',feedback:1,notice:'模拟预览',mapping_running:false,relocalization_running:false,navigation_running:started,localization_locked:locked,bridge_motion_enabled:scenario==='unknown'?null:['ready','moving','succeeded','canceled','timeout','rejected'].includes(scenario),active_navigation_map_name:'demo_lab',selected_map_name:'demo_lab',active_robot_profile:'diff_car',navigation_status:{active:scenario==='moving',state:['failed','timeout'].includes(scenario)?'failed':['moving','succeeded','canceled'].includes(scenario)?scenario:'launch_started',message:({succeeded:'模拟导航已到达目标',canceled:'模拟导航已取消',timeout:'模拟导航超时，任务已失败',failed:'模拟导航失败'})[scenario]||'模拟状态',distance_remaining:scenario==='succeeded'?0:1.5},navigation_visual_session:{id:0,active:false},safety_data_state:'not_received'});
+  const header={frame_id:'map',stamp:{sec:0,nanosec:0}},zero={x:0,y:0,z:0};
+  const cloud={header,topic:'/mock/cloud',points:[],count:0,max_points:0,display_frame:'map',map_coordinate_ready:true};
+  if(u.pathname==='/api/ros/odom')return json({header,child_frame_id:'body',pose:{pose:{position:zero,orientation:{...zero,w:1}},covariance:Array(36).fill(0)},twist:{twist:{linear:zero,angular:zero},covariance:Array(36).fill(0)},display_frame:'map',map_coordinate_ready:true});
+  if(u.pathname==='/api/ros/trajectory')return json({points:[],count:0,display_frame:'map',map_coordinate_ready:true});
+  if(u.pathname==='/api/ros/viz-cloud')return json({world:cloud,body:cloud});
   if(u.pathname==='/api/maps')return json([map]);
   if(u.pathname==='/api/maps/config')return json({map_root:'/mock',map_basename:'pgo_global_map',global_map_name:'pgo_global_map.pcd'});
   if(u.pathname.endsWith('/preview'))return json({points:[{x:0,y:0,z:0},{x:2,y:1,z:0}],count:2,frame_id:'map'});
