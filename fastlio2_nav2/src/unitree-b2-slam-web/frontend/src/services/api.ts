@@ -148,7 +148,7 @@ export const topologyAPI = {
 // ==================== 状态 API ====================
 
 export const statusAPI = {
-  getStatus: () => apiClient.get<SystemStatus>('/status'),
+  getStatus: (signal?: AbortSignal) => apiClient.get<SystemStatus>('/status', { signal, timeout: 8000 }),
   getFeedback: (limit = 20) =>
     apiClient.get<Feedback[]>('/feedback', { params: { limit } }),
 };
@@ -183,13 +183,16 @@ export const taskAPI = {
 // ==================== 真实 ROS 数据 API ====================
 
 export const rosAPI = {
-  getOdom: (navigationVisualSessionId?: number | null) => apiClient.get<Odometry>('/ros/odom', {
+  getOdom: (navigationVisualSessionId?: number | null, signal?: AbortSignal) => apiClient.get<Odometry>('/ros/odom', {
+    signal, timeout: 8000,
     params: navigationVisualSessionId == null ? {} : { navigation_visual_session_id: navigationVisualSessionId },
   }),
-  getVizCloud: (navigationVisualSessionId?: number | null) => apiClient.get<VizCloudBundle>('/ros/viz-cloud', {
+  getVizCloud: (navigationVisualSessionId?: number | null, signal?: AbortSignal) => apiClient.get<VizCloudBundle>('/ros/viz-cloud', {
+    signal, timeout: 8000,
     params: navigationVisualSessionId == null ? {} : { navigation_visual_session_id: navigationVisualSessionId },
   }),
-  getTrajectory: (navigationVisualSessionId?: number | null) => apiClient.get<Trajectory>('/ros/trajectory', {
+  getTrajectory: (navigationVisualSessionId?: number | null, signal?: AbortSignal) => apiClient.get<Trajectory>('/ros/trajectory', {
+    signal, timeout: 8000,
     params: navigationVisualSessionId == null ? {} : { navigation_visual_session_id: navigationVisualSessionId },
   }),
   loadPCD: (pcdPath: string, maxPoints = 50000) =>

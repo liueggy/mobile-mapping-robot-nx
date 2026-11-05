@@ -35,16 +35,16 @@ export function useLiveRosView(
     setResetKey((value) => value + 1);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     const requestGeneration = requestGenerationRef.current;
     const [odomResult, trajectoryResult, cloudResult] = await Promise.allSettled([
-      rosAPI.getOdom(navigationVisualSessionId),
-      rosAPI.getTrajectory(navigationVisualSessionId),
-      rosAPI.getVizCloud(navigationVisualSessionId),
+      rosAPI.getOdom(navigationVisualSessionId, signal),
+      rosAPI.getTrajectory(navigationVisualSessionId, signal),
+      rosAPI.getVizCloud(navigationVisualSessionId, signal),
     ]);
 
     // 切换地图或结束导航后，旧轮询响应不得把已清空的画面重新写回。
-    if (requestGeneration !== requestGenerationRef.current) { return; }
+    if (signal.aborted || requestGeneration !== requestGenerationRef.current) { return; }
 
     const failed: string[] = [];
     if (odomResult.status === 'fulfilled') {
@@ -73,9 +73,18 @@ export function useLiveRosView(
   useEffect(() => {
     reset();
     if (!enabled) { return undefined; }
-    load();
-    const interval = window.setInterval(load, intervalMs);
-    return () => window.clearInterval(interval);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await load(controller.signal);
+      if (!controller.signal.aborted) { timer = setTimeout(poll, intervalMs); }
+    };
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      requestGenerationRef.current += 1;
+    };
   }, [enabled, intervalMs, load, reset]);
 
   return { odometry, trajectory, clouds, sourceSessionId, error, resetKey, reset };
