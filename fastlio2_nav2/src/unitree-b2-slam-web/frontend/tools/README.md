@@ -18,3 +18,7 @@ node tools/mock-preview.mjs
 - `/__fault?path=/api/nav/single&delay_ms=5000&status=200&count=1`：延迟成功，用于验证重复点击。
 - `/__requests`：最近1000次API请求的方法、路径和时间；`/__requests?clear=1` 清空。
 - 故障按路径匹配，次数在接收请求时扣除；延迟0至30000毫秒，次数1至20，HTTP状态200至599。重启清空故障和记录。
+
+终态场景另支持 succeeded（到达）、canceled（取消）、timeout（failed状态并显示超时）、rejected（发送目标返回HTTP200但feedback=0）。未知场景返回400。nav/stop沿用真实stop_all含义，模拟关闭节点进入idle，不等同仅取消目标。
+
+`/__fault?path=/api/nav/single&feedback=0&count=1` 注入一次业务拒绝，HTTP200且不改变场景；`/__fault?clear=1` 清空未消费故障。started场景检查定位返回未锁定，不自动跳过重定位。
