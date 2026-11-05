@@ -128,6 +128,93 @@ class TopologyRuntimeStateTest(unittest.TestCase):
         adapter.active_task_loop = False
         return adapter
 
+    def _release_adapter(self):
+        adapter = self._adapter(Path(tempfile.gettempdir()) / "maps")
+        adapter.state = SystemState.NAVIGATION
+        adapter.navigation_manager.running = True
+        adapter.navigation_goal_token = "current"
+        epoch = {"instance": "a" * 32, "generation": 7}
+        adapter.motion_gate_state.update(json.dumps(dict(epoch, enabled=True, ready=True)))
+        released = []
+        adapter.navigation_release_pub = SimpleNamespace(
+            publish=lambda msg: released.append(json.loads(msg.data)))
+        return adapter, epoch, released
+
+    def test_terminal_navigation_results_release_only_captured_epoch(self):
+        for success in (True, False):
+            with self.subTest(success=success):
+                adapter, epoch, released = self._release_adapter()
+                # A manual/new generation may already have taken over: the request
+                # must retain the old epoch for the bridge's atomic comparison.
+                adapter.motion_gate_state.update(json.dumps(dict(
+                    epoch, generation=8, enabled=True, ready=True)))
+                future = SimpleNamespace(result=lambda: SimpleNamespace(result=SimpleNamespace(
+                    success=success, message="finished" if success else "canceled", planned_nodes=[])))
+                adapter._nav_result_callback(future, goal_token="current", goal_epoch=epoch)
+                self.assertEqual(released, [epoch])
+
+    def test_old_goal_result_cannot_release_or_overwrite_new_goal(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter.current_goal_node_name = "new_goal"
+        future = SimpleNamespace(result=lambda: (_ for _ in ()).throw(
+            AssertionError("stale future must not be read")))
+        adapter._nav_result_callback(future, goal_token="old", goal_epoch=epoch)
+        self.assertEqual(released, [])
+        self.assertEqual(adapter.current_goal_node_name, "new_goal")
+        self.assertEqual(adapter.state, SystemState.NAVIGATION)
+
+    def test_intermediate_waypoint_does_not_release_navigation_control(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter.active_task_queue = ["next"]
+        sent = []
+        adapter._send_navigation_goal = lambda seq, name: sent.append(name)
+        future = SimpleNamespace(result=lambda: SimpleNamespace(result=SimpleNamespace(
+            success=True, message="waypoint reached", planned_nodes=[])))
+        adapter._nav_result_callback(future, goal_token="current", goal_epoch=epoch)
+        self.assertEqual(sent, ["next"])
+        self.assertEqual(released, [])
+
+    def test_missing_observation_never_sends_unconditional_release(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter._release_navigation_epoch(None)
+        self.assertEqual(released, [])
+
+    def test_next_goal_waits_until_prior_release_epoch_changes(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter._release_navigation_epoch(epoch)
+        adapter.get_current_position = lambda: SimpleNamespace()
+        allowed, message = adapter._can_send_navigation_goal()
+        self.assertFalse(allowed)
+        self.assertIn("previous navigation control release", message)
+        adapter.motion_gate_state.update(json.dumps(dict(
+            epoch, generation=8, enabled=False, ready=False)))
+        self.assertTrue(adapter._can_send_navigation_goal()[0])
+
+    def test_missing_state_cannot_clear_in_flight_navigation_release(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter._release_navigation_epoch(epoch)
+        adapter.motion_gate_state.state = None
+        self.assertFalse(adapter._can_send_navigation_goal()[0])
+        self.assertEqual(adapter.navigation_release_pending, epoch)
+
+    def test_result_exception_still_releases_captured_epoch(self):
+        adapter, epoch, released = self._release_adapter()
+        future = SimpleNamespace(result=lambda: (_ for _ in ()).throw(RuntimeError("lost result")))
+        adapter._nav_result_callback(future, goal_token="current", goal_epoch=epoch)
+        self.assertEqual(released, [epoch])
+        self.assertEqual(adapter.state, SystemState.ERROR)
+
+    def test_stop_releases_snapshot_and_invalidates_late_goal_callback(self):
+        adapter, epoch, released = self._release_adapter()
+        adapter._publish_zero_cmd = lambda: None
+        adapter.stop_all("stop")
+        self.assertEqual(released, [epoch])
+        self.assertIsNone(adapter.navigation_goal_token)
+        future = SimpleNamespace(result=lambda: (_ for _ in ()).throw(
+            AssertionError("stopped goal must not be read")))
+        adapter._nav_result_callback(future, goal_token="current", goal_epoch=epoch)
+        self.assertEqual(released, [epoch])
+
     def test_edge_model_preserves_cpp_navigation_fields(self):
         edge = Edge(
             name="p1_to_p2",

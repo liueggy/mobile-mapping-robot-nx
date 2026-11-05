@@ -8,6 +8,7 @@ import uuid
 from contextlib import nullcontext
 from collections import deque
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
@@ -108,6 +109,15 @@ def _default_ros_setup() -> Path:
     ros_distro = os.getenv("ROS_DISTRO", "humble") or "humble"
     return Path(f"/opt/ros/{ros_distro}/setup.bash")
 
+
+
+def _serialized_navigation_lifecycle(method):
+    """Keep goal completion, replacement and stop ordered across ROS/HTTP threads."""
+    @wraps(method)
+    def ordered(self, *args, **kwargs):
+        with getattr(self, "navigation_goal_lock", nullcontext()):
+            return method(self, *args, **kwargs)
+    return ordered
 
 class ROS2Adapter:
     """
@@ -221,6 +231,12 @@ class ROS2Adapter:
 
         # 保存当前拓扑导航 goal handle，后面 stop 时可以 cancel。
         self.current_goal_handle = None
+        self.navigation_goal_lock = threading.RLock()
+        self.navigation_goal_token = None
+        self.navigation_goal_epoch = None
+        self.navigation_release_pending = None
+        self.navigation_release_pub = self.node.create_publisher(
+            String, "/c50c/release_navigation", 10)
 
         # 记录当前和暂停前的拓扑导航目标节点，resume 时可以重新发送 goal。
         self.current_goal_node_name: Optional[str] = None
@@ -2922,12 +2938,39 @@ class ROS2Adapter:
         except Exception as e:
             self._fail_composite_navigation(str(e), session_id or None)
 
+    def _capture_navigation_epoch(self):
+        if getattr(self, "motion_backend", "unitree") != "c50c":
+            return None
+        state = self.motion_gate_state.observed()
+        if state is None:
+            return None
+        return {key: state[key] for key in ("instance", "generation")}
+
+    def _release_navigation_epoch(self, epoch):
+        """Only the bridge may atomically release a matching non-manual epoch."""
+        publisher = getattr(self, "navigation_release_pub", None)
+        if epoch is None or publisher is None:
+            return
+        request = String()
+        request.data = json.dumps(epoch, allow_nan=False)
+        publisher.publish(request)
+        self.navigation_release_pending = dict(epoch)
+
+    def _navigation_callback_is_current(self, goal_token):
+        return goal_token is None or goal_token == getattr(self, "navigation_goal_token", None)
+
     def _can_send_navigation_goal(self, composite_session_id: Optional[str] = None) -> Tuple[bool, str]:
         """
         导航 goal 的安全前置检查。
         """
         if self.navigation_manager.current_state() is None:
             return False, "Start navigation launch before sending goals."
+        pending = getattr(self, "navigation_release_pending", None)
+        if pending is not None:
+            observed_epoch = self._capture_navigation_epoch()
+            if observed_epoch is None or observed_epoch == pending:
+                return False, "Waiting for previous navigation control release; retry after status updates."
+            self.navigation_release_pending = None
         if goal_is_active(self.current_goal_handle, self.current_goal_node_name):
             return False, "A navigation goal is already running. Wait for it to finish, pause it, or stop navigation first."
         composite_session = getattr(self, "composite_navigation", None)
@@ -2987,6 +3030,7 @@ class ROS2Adapter:
         if not response.success:
             raise RuntimeError(response.message)
 
+    @_serialized_navigation_lifecycle
     def _send_navigation_goal(
         self,
         seq: str,
@@ -3021,16 +3065,20 @@ class ROS2Adapter:
         goal.loop = False
 
         self._begin_navigation_visual_session()
+        goal_token = uuid.uuid4().hex
+        goal_epoch = self._capture_navigation_epoch()
+        self.navigation_goal_token = goal_token
+        self.navigation_goal_epoch = goal_epoch
 
         # 异步发送目标，避免阻塞 FastAPI。
         send_future = self.nav_client.send_goal_async(
             goal,
             feedback_callback=lambda message: self._nav_feedback_callback(
-                message, composite_session_id),
+                message, composite_session_id, goal_token),
         )
         send_future.add_done_callback(
             lambda future: self._nav_goal_response_callback(
-                future, composite_session_id))
+                future, composite_session_id, goal_token, goal_epoch))
 
         self.state = SystemState.NAVIGATION
         self.current_goal_node_name = node_name
@@ -3067,12 +3115,22 @@ class ROS2Adapter:
         self._clear_active_task_sequence()
         return self._send_navigation_goal(seq, node_name)
 
+    @_serialized_navigation_lifecycle
     def _nav_goal_response_callback(
-        self, future, composite_session_id: Optional[str] = None
+        self, future, composite_session_id: Optional[str] = None,
+        goal_token=None, goal_epoch=None,
     ):
         """
         拓扑导航 action 接受/拒绝目标时的回调。
         """
+        if not self._navigation_callback_is_current(goal_token):
+            try:
+                stale = future.result()
+                if stale.accepted:
+                    stale.cancel_goal_async()
+            except Exception:
+                pass
+            return
         if composite_session_id is not None and not self._composite_session_is_active(
             composite_session_id
         ):
@@ -3087,6 +3145,7 @@ class ROS2Adapter:
             goal_handle = future.result()
 
             if not goal_handle.accepted:
+                self._release_navigation_epoch(goal_epoch)
                 seq = self._generate_seq()
                 if composite_session_id is not None:
                     self._fail_composite_navigation(
@@ -3116,9 +3175,10 @@ class ROS2Adapter:
             result_future = goal_handle.get_result_async()
             result_future.add_done_callback(
                 lambda result: self._nav_result_callback(
-                    result, composite_session_id))
+                    result, composite_session_id, goal_token, goal_epoch))
 
         except Exception as e:
+            self._release_navigation_epoch(goal_epoch)
             seq = self._generate_seq()
             if composite_session_id is not None:
                 self._fail_composite_navigation(
@@ -3136,14 +3196,17 @@ class ROS2Adapter:
             )
             self._create_feedback(seq, False, f"Topology navigation goal response error: {str(e)}")
 
+    @_serialized_navigation_lifecycle
     def _nav_feedback_callback(
-        self, feedback_msg, composite_session_id: Optional[str] = None
+        self, feedback_msg, composite_session_id: Optional[str] = None, goal_token=None
     ):
         """
         拓扑导航过程中的反馈。
         第一版不频繁写 feedback_history，避免刷太多。
         后面可以在这里更新当前剩余距离。
         """
+        if not self._navigation_callback_is_current(goal_token):
+            return
         if composite_session_id is not None and not self._composite_session_is_active(
             composite_session_id
         ):
@@ -3159,12 +3222,16 @@ class ROS2Adapter:
             message="Topology navigation feedback updated.",
         )
 
+    @_serialized_navigation_lifecycle
     def _nav_result_callback(
-        self, future, composite_session_id: Optional[str] = None
+        self, future, composite_session_id: Optional[str] = None,
+        goal_token=None, goal_epoch=None,
     ):
         """
         拓扑导航结束时的回调。
         """
+        if not self._navigation_callback_is_current(goal_token):
+            return
         if composite_session_id is not None and not self._composite_session_is_active(
             composite_session_id
         ):
@@ -3176,6 +3243,7 @@ class ROS2Adapter:
             self.current_goal_node_name = None
 
             if not result.success:
+                self._release_navigation_epoch(goal_epoch)
                 if composite_session_id is not None:
                     self._fail_composite_navigation(
                         str(result.message), composite_session_id)
@@ -3237,6 +3305,7 @@ class ROS2Adapter:
                 self._send_navigation_goal(self._generate_seq(), next_node)
                 return
 
+            self._release_navigation_epoch(goal_epoch)
             self._clear_active_task_sequence()
             self._end_navigation_visual_session()
             self.state = (
@@ -3260,6 +3329,7 @@ class ROS2Adapter:
                 {"planned_nodes": list(result.planned_nodes)},
             )
         except Exception as e:
+            self._release_navigation_epoch(goal_epoch)
             seq = self._generate_seq()
             if composite_session_id is not None:
                 self._fail_composite_navigation(
@@ -3358,6 +3428,7 @@ class ROS2Adapter:
         first_node_name = list(self.nodes.keys())[0]
         return self.navigate_single_node(seq, first_node_name)
 
+    @_serialized_navigation_lifecycle
     def stop_all(self, seq: str) -> Feedback:
         """
         停止所有功能。
@@ -3366,6 +3437,9 @@ class ROS2Adapter:
         1. 如果有当前拓扑导航 goal，尝试 cancel
         2. 发布 0 速度
         """
+        self._release_navigation_epoch(self._capture_navigation_epoch())
+        self.navigation_goal_token = None
+        self.navigation_goal_epoch = None
         self._archive_safety()
         composite_lock = getattr(self, "composite_navigation_lock", None)
         if composite_lock is None:
