@@ -18,6 +18,7 @@ from models import (
     TopologyTeachTarget, TopologyTeachConfirm, TopologyTeachSession
 )
 from ros_adapter import ROS2Adapter
+from preview_loader import PreviewLoader
 import json
 from typing import List, Optional
 
@@ -100,11 +101,14 @@ async def get_map(map_name: str):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+preview_loader = PreviewLoader(ros_backend.load_map_preview, transform=JSONResponse)
+
+
 @app.get("/api/maps/{map_name}/preview", tags=["Maps"])
 async def preview_map(map_name: str, max_points: int = 100000):
     """加载地图 PCD 供前端 3D 预览"""
     try:
-        return ros_backend.load_map_preview(map_name, max_points=max_points)
+        return await preview_loader.load(map_name, max_points=max_points)
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
