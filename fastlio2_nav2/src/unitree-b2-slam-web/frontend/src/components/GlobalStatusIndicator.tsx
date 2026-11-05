@@ -10,6 +10,7 @@ import {
 } from '@mui/icons-material';
 import { useSystemStatus } from '../contexts/SystemStatusContext';
 import { SystemStateNames } from '../types';
+import { statusIsStale } from '../utils/runtimeStatus';
 
 // 脉冲动画
 const pulse = keyframes`
@@ -25,7 +26,7 @@ const pulse = keyframes`
 `;
 
 export default function GlobalStatusIndicator() {
-  const { systemStatus, loading } = useSystemStatus();
+  const { systemStatus, loading, error, lastUpdatedAt } = useSystemStatus();
 
   if (loading && !systemStatus) {
     return (
@@ -48,6 +49,11 @@ export default function GlobalStatusIndicator() {
         }}
       />
     );
+  }
+
+  if (statusIsStale(lastUpdatedAt, error)) {
+    return <Chip icon={<HelpOutline />} color="warning" variant="outlined"
+      label="状态未更新" title={error || '最近状态已超过10秒，不能视为实时状态'} />;
   }
 
   const state = systemStatus.state;

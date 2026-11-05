@@ -1,4 +1,5 @@
 import DiagnosticDetails from '../DiagnosticDetails';
+import { navigationSummary } from '../../utils/runtimeStatus';
 import { DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES, profileLabel, stateLabel, evidenceLabel } from '../../utils/diagnostics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -100,6 +101,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   const selectedMapModifiedAt = selectedMap?.modified_at;
   const canSelectTargetNode = navigationStarted && relocalizationLocked;
   const navigationStatus = backendStatus?.navigation_status ?? null;
+  const currentNavigationSummary = navigationSummary(backendStatus);
   const navigationSafety = backendStatus?.navigation_safety ?? null;
   const latestSafetyEvent = backendStatus?.latest_safety_event ?? null;
   const bridgeMotionEnabled = backendStatus?.bridge_motion_enabled ?? null;
@@ -532,14 +534,15 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           severity={feedback.feedback === 1 ? 'success' : feedbackDetails?.valid === false ? 'info' : 'warning'}
           sx={{ mb: 2 }}
         >
+          <Typography variant="caption" component="div">最近操作反馈</Typography>
           {feedback.notice}
           <DiagnosticDetails feedback={feedback} />
         </Alert>
       )}
       {navigationStatus && navigationStatus.state !== 'idle' && (
-        <Alert severity={navigationStatus.active ? 'info' : 'success'} sx={{ mb: 2 }}>
+        <Alert severity={currentNavigationSummary.severity} sx={{ mb: 2 }}>
           <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
-            <Chip size="small" label={stateLabel(navigationStatus.state)} />
+            <Chip size="small" label={currentNavigationSummary.label ?? stateLabel(navigationStatus.state)} />
             {navigationStatus.current_node && <Chip size="small" variant="outlined" label={`当前 ${navigationStatus.current_node}`} />}
             {navigationStatus.target_node && <Chip size="small" variant="outlined" label={`目标 ${navigationStatus.target_node}`} />}
             {typeof navigationStatus.distance_remaining === 'number' && (
@@ -553,9 +556,9 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       )}
       {navigationStatus?.message && navigationStatus.state !== 'idle' && (
         <Typography variant="body2" sx={{ mb: 2, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-          执行详情：{navigationStatus.message}
-          {navigationStatus.diagnostic?.hint && <span> · 排查建议：{navigationStatus.diagnostic.hint}</span>}
-          {navigationStatus.original_message && navigationStatus.original_message !== navigationStatus.message
+          当前任务：{currentNavigationSummary.message}
+          {navigationStatus.state !== 'launch_started' && navigationStatus.diagnostic?.hint && <span> · 排查建议：{navigationStatus.diagnostic.hint}</span>}
+          {navigationStatus.state !== 'launch_started' && navigationStatus.original_message && navigationStatus.original_message !== navigationStatus.message
             && <span style={{ display: 'block' }}>原始信息：{navigationStatus.original_message}</span>}
         </Typography>
       )}
