@@ -11,3 +11,10 @@ node tools/mock-preview.mjs
 通过 `/__scenario?name=ready` 切换模拟状态，支持idle/started/locked/unknown/ready/moving/failed，再等待轮询刷新。场景状态对同一预览进程的所有浏览器共享，只用于开发验收；不要作为生产服务。
 
 真实导航仍须核对定位、输出和安全条件；模拟导航成功不等于实车验证。
+
+故障验证（只影响此离线进程）：
+
+- `/__fault?path=/api/nav/single&delay_ms=5000&status=503&count=1`：接下来一次匹配路径请求延迟5秒并返回503；不执行模拟状态变更。
+- `/__fault?path=/api/nav/single&delay_ms=5000&status=200&count=1`：延迟成功，用于验证重复点击。
+- `/__requests`：最近1000次API请求的方法、路径和时间；`/__requests?clear=1` 清空。
+- 故障按路径匹配，次数在接收请求时扣除；延迟0至30000毫秒，次数1至20，HTTP状态200至599。重启清空故障和记录。
