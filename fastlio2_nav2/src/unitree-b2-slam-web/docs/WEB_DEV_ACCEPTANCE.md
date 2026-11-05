@@ -52,3 +52,16 @@
 - 本机证据：output/playwright/phase2-failure-recovery.png、phase2-pending-stop-available.png、phase2-stop-cancels-pending-goal.png；同目录两个check.js保留复现步骤。截图已目视核对等待和停止可用状态。
 - 真实8000只读health仍healthy；没有发送真实控制命令、改用户地图或重启真实服务。main仍26ffe9a，未推送。
 - 阶段2仍待完整模拟到达/取消/超时及业务拒绝链路和后续布局验收；本批不标记整阶段全部完成。
+
+
+## 阶段2 第三批及软件验收（2026-11-05）
+
+- 未知/暂停等任务状态不再默认显示成功，只有succeeded使用成功色，canceled补中文已取消。14项状态断言通过。
+- 停止请求后不再强制清空节点/定位状态，实际运行状态由GET回读；HTTP200业务拒绝不误报节点停止。
+- mock新增到达、取消、导航执行超时、目标拒绝；白名单校验场景；HTTP200 feedback=0注入不修改场景；started的检查返回未锁定；到达剩余距离0。
+- Chrome实际验证到达绿色、取消/超时警告；目标拒绝后不进入活动任务、允许后续显式操作；停止拒绝后节点仍运行。
+- Chrome实际验证未定位、断网时状态未更新且0次目标POST、连接恢复后正常更新、启动拒绝仍未运行。故障注入产生预期网络console error，不报告console零错误。
+- 完整模拟UI链：idle→点击启动→填写位姿并发送重定位→锁定→恢复速度→选择p1→发送目标→执行中→停止→节点未运行。全部通过；全部请求均指向5174内存模拟。
+- TypeScript和生产构建通过（最终构建见/tmp/web_phase2_terminal_build.log），定向ESLint通过；7项工作流与14项状态断言通过，mock语法检查通过。既有大bundle警告保留。
+- 本机证据output/playwright/phase2-terminal-succeeded.png、phase2-terminal-canceled.png、phase2-terminal-timeout.png、phase2-goal-rejected.png、phase2-disconnected.png；对应terminal/disconnect/workflow-check.js保留复现。
+- 阶段2软件流程验收通过，后续进入阶段3布局与移动端。限制：终态由模拟注入，未验证真实ROS执行；已发POST与停止的服务端并发顺序、快速切图旧预览回填仍未在本阶段解决，后者列入阶段4。未重启真实服务、未发送真实控制命令、未推送或合并main。
