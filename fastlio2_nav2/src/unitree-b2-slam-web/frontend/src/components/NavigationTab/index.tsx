@@ -93,7 +93,22 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   const [topologyEdges, setTopologyEdges] = useState<Edge[]>([]);
   const [selectedTargetNode, setSelectedTargetNode] = useState('');
   const [backendStatus, setBackendStatus] = useState<SystemStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const operationEpoch = useRef(0);
+  const pendingRef = useRef(new Set<string>());
+  const [pending, setPending] = useState<string[]>([]);
+  const loading = pending.some((key) => key !== 'stop' && key !== 'stopMotion');
+  const beginOperation = useCallback((key: string) => {
+    const urgent = key === 'stop' || key === 'stopMotion';
+    if (pendingRef.current.has(key) || (!urgent && pendingRef.current.size > 0)) { return false; }
+    if (urgent) { operationEpoch.current += 1; }
+    pendingRef.current.add(key);
+    setPending([...pendingRef.current]);
+    return true;
+  }, []);
+  const endOperation = useCallback((key: string) => {
+    pendingRef.current.delete(key);
+    setPending([...pendingRef.current]);
+  }, []);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -156,7 +171,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   };
 
   const loadMaps = useCallback(async () => {
-    setLoading(true);
+    if (!beginOperation('maps')) { return; }
     setError(null);
     try {
       const [mapsResponse, statusResponse] = await Promise.all([
@@ -176,9 +191,9 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '地图列表加载失败');
     } finally {
-      setLoading(false);
+      endOperation('maps');
     }
-  }, [applyBackendStatus]);
+  }, [applyBackendStatus, beginOperation, endOperation]);
 
   const loadPreview = useCallback(async (mapName: string, modifiedAt?: number) => {
     if (!mapName) { return; }
@@ -196,7 +211,6 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       setTopologyNodes(topologyResponse.data.nodes);
       setTopologyEdges(topologyResponse.data.edges);
       setSelectedTargetNode('');
-      setRelocalizationLocked(false);
       window.setTimeout(() => viewerRef.current?.resetView(), 0);
     } catch (err) {
       lastLoadedMapRef.current = '';
@@ -217,12 +231,23 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
 
   useEffect(() => {
     if (!active) { return; }
-    refreshBackendStatus().catch(() => undefined);
-    const interval = window.setInterval(() => {
-      refreshBackendStatus().catch(() => undefined);
-    }, 1500);
-    return () => window.clearInterval(interval);
-  }, [active, refreshBackendStatus]);
+    let cancelled = false;
+    let timer: number | undefined;
+    const controller = new AbortController();
+    const poll = async () => {
+      try {
+        const response = await statusAPI.getStatus(controller.signal);
+        if (!cancelled) { applyBackendStatus(response.data); }
+      } catch { /* 下一轮重新读取，不回填已清理请求。 */ }
+      if (!cancelled) { timer = window.setTimeout(poll, 1500); }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer !== undefined) { window.clearTimeout(timer); }
+    };
+  }, [active, applyBackendStatus]);
 
   // 导航已启动但尚未锁定时，自动轮询 /reloc/check，把后端 state 同步到 LOCALIZATION_COMPLETE。
   // 大图 ICP 对齐耗时较长，这里替代“一直手动点检查锁定”，锁定后自动停止轮询。
@@ -297,7 +322,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       setError('请先选择地图');
       return;
     }
-    setLoading(true);
+    if (!beginOperation('start')) { return; }
     setError(null);
     try {
       const response = await navigationAPI.start({
@@ -309,12 +334,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       });
       setFeedback(response.data);
       await refreshBackendStatus();
-      setRelocalizationLocked(false);
       setSelectedTargetNode('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '导航启动失败');
     } finally {
-      setLoading(false);
+      endOperation('start');
     }
   };
 
@@ -323,7 +347,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       setError('请先选择地图和初始位姿');
       return;
     }
-    setLoading(true);
+    if (!beginOperation('relocalize')) { return; }
     setError(null);
     try {
       const response = await relocalizationAPI.init({
@@ -336,17 +360,16 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       });
       setFeedback(response.data);
       await refreshBackendStatus();
-      setRelocalizationLocked(false);
       setSelectedTargetNode('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '重定位请求失败');
     } finally {
-      setLoading(false);
+      endOperation('relocalize');
     }
   };
 
   const handleCheckRelocalization = async () => {
-    setLoading(true);
+    if (!beginOperation('check')) { return; }
     setError(null);
     try {
       const response = await relocalizationAPI.check();
@@ -366,12 +389,12 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       setSelectedTargetNode('');
       setError(err instanceof Error ? err.message : '重定位检查失败');
     } finally {
-      setLoading(false);
+      endOperation('check');
     }
   };
 
   const handleStop = async () => {
-    setLoading(true);
+    if (!beginOperation('stop')) { return; }
     setError(null);
     try {
       const response = await navigationAPI.stop();
@@ -383,12 +406,12 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '停止失败');
     } finally {
-      setLoading(false);
+      endOperation('stop');
     }
   };
 
   const handleStopBridgeMotion = async () => {
-    setLoading(true);
+    if (!beginOperation('stopMotion')) { return; }
     setError(null);
     try {
       const response = await bridgeAPI.stop();
@@ -397,12 +420,12 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '停止速度失败');
     } finally {
-      setLoading(false);
+      endOperation('stopMotion');
     }
   };
 
   const handleRunBridgeMotion = async () => {
-    setLoading(true);
+    if (!beginOperation('runMotion')) { return; }
     setError(null);
     try {
       const response = await bridgeAPI.run();
@@ -411,7 +434,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '恢复速度失败');
     } finally {
-      setLoading(false);
+      endOperation('runMotion');
     }
   };
 
@@ -424,10 +447,12 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       setError(goalBlockReason || '当前条件不允许发送目标');
       return;
     }
-    setLoading(true);
+    if (!beginOperation('goal')) { return; }
+    const epoch = operationEpoch.current;
     setError(null);
     try {
       const freshResponse = await statusAPI.getStatus();
+      if (epoch !== operationEpoch.current) { return; }
       const fresh = freshResponse.data;
       applyBackendStatus(fresh);
       const reason = navigationBlockReason({
@@ -447,7 +472,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '发送目标失败');
     } finally {
-      setLoading(false);
+      endOperation('goal');
     }
   };
 
@@ -493,10 +518,10 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
         <Stack direction="row" spacing={1}>
           <Tooltip title="刷新地图">
             <IconButton onClick={loadMaps} disabled={loading}>
-              {loading ? <CircularProgress size={20} /> : <RefreshIcon />}
+              {pending.includes('maps') ? <CircularProgress size={20} /> : <RefreshIcon />}
             </IconButton>
           </Tooltip>
-          <Button variant="contained" startIcon={<PlayArrowIcon />} onClick={handleStartNavigation} disabled={loading || !selectedMap}>
+          <Button variant="contained" startIcon={pending.includes('start') ? <CircularProgress size={18} /> : <PlayArrowIcon />} onClick={handleStartNavigation} disabled={pending.length > 0 || !selectedMap}>
             启动拓扑导航
           </Button>
           <Button
@@ -504,7 +529,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
             color="success"
             startIcon={<PlayCircleIcon />}
             onClick={handleRunBridgeMotion}
-            disabled={loading || bridgeMotionEnabled !== false}
+            disabled={pending.length > 0 || bridgeMotionEnabled !== false}
           >
             恢复速度
           </Button>
@@ -513,11 +538,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
             color="error"
             startIcon={<StopCircleIcon />}
             onClick={handleStopBridgeMotion}
-            disabled={loading}
+            disabled={pending.includes('stopMotion')}
           >
             停止速度
           </Button>
-          <Button variant="outlined" color="warning" startIcon={<StopIcon />} onClick={handleStop} disabled={loading}>
+          <Button variant="outlined" color="warning" startIcon={<StopIcon />} onClick={handleStop} disabled={pending.includes('stop')}>
             停止
           </Button>
         </Stack>
@@ -536,7 +561,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           onChange={(_event, value: 'managed' | 'external' | null) => {
             if (value) { setLocalizerMode(value); }
           }}
-          disabled={loading || navigationStarted}
+          disabled={pending.length > 0 || navigationStarted}
         >
           <ToggleButton value="managed">Web 启动定位</ToggleButton>
           <ToggleButton value="external">连接终端定位</ToggleButton>
@@ -547,7 +572,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
             label="机器人配置"
             value={robotProfile}
             onChange={(event) => setRobotProfile(event.target.value)}
-            disabled={loading || navigationStarted}
+            disabled={pending.length > 0 || navigationStarted}
           >
             {ROBOT_PROFILES.map((profile) => (
               <MenuItem key={profile.value} value={profile.value}>
@@ -831,11 +856,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
                 <Button
                   variant="contained"
                   onClick={handleSendRelocalization}
-                  disabled={loading || !navigationStarted || !selectedPose}
+                  disabled={pending.length > 0 || !navigationStarted || !selectedPose}
                 >
                   发送重定位
                 </Button>
-                <Button variant="outlined" onClick={handleCheckRelocalization} disabled={loading || !navigationStarted}>
+                <Button variant="outlined" onClick={handleCheckRelocalization} disabled={pending.length > 0 || !navigationStarted}>
                   检查锁定
                 </Button>
                 <Chip
@@ -888,9 +913,9 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
                 <Button
                   variant="contained"
                   color="success"
-                  startIcon={<PlayArrowIcon />}
+                  startIcon={pending.includes('goal') ? <CircularProgress size={18} /> : <PlayArrowIcon />}
                   onClick={handleNavigateSelectedNode}
-                  disabled={loading || !selectedTargetNode || !canSendGoals}
+                  disabled={pending.length > 0 || !selectedTargetNode || !canSendGoals}
                 >
                   发送到目标节点
                 </Button>
