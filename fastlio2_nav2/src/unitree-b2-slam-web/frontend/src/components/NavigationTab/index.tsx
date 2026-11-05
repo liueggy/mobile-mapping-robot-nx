@@ -82,6 +82,8 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   const lastLoadedMapRef = useRef('');
   const [maps, setMaps] = useState<MapInfo[]>([]);
   const [selectedMapName, setSelectedMapName] = useState('');
+  const [previewRefresh, setPreviewRefresh] = useState(0);
+  const [previewMapName, setPreviewMapName] = useState('');
   const [previewCloud, setPreviewCloud] = useState<VizCloud | null>(null);
   const [robotProfile, setRobotProfile] = useState(DEFAULT_ROBOT_PROFILE);
   const [selectedPose, setSelectedPose] = useState<RelocalizationPose | null>(null);
@@ -115,7 +117,8 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   const feedbackDetails = feedback?.details as NavigationFeedbackDetails | undefined;
   const selectedMap = maps.find((entry) => entry.name === selectedMapName) ?? null;
   const selectedMapModifiedAt = selectedMap?.modified_at;
-  const canSelectTargetNode = navigationStarted && relocalizationLocked;
+  const mapContextReady = previewMapName === selectedMapName && !previewLoading;
+  const canSelectTargetNode = navigationStarted && relocalizationLocked && mapContextReady;
   const navigationStatus = backendStatus?.navigation_status ?? null;
   const currentNavigationSummary = navigationSummary(backendStatus);
   const navigationSafety = backendStatus?.navigation_safety ?? null;
@@ -195,32 +198,39 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     }
   }, [applyBackendStatus, beginOperation, endOperation]);
 
-  const loadPreview = useCallback(async (mapName: string, modifiedAt?: number) => {
+  const loadPreview = useCallback(async (mapName: string, modifiedAt: number | undefined, isCurrent: () => boolean) => {
     if (!mapName) { return; }
     setPreviewLoading(true);
     setError(null);
     try {
       let preview = getCachedPreview(mapName, modifiedAt);
       const topologyResponse = await topologyAPI.getMap(mapName);
+      if (!isCurrent()) { return; }
       if (!preview) {
         const previewResponse = await mapsAPI.preview(mapName, 200000);
+        if (!isCurrent()) { return; }
         preview = previewResponse.data;
         setCachedPreview(mapName, preview, modifiedAt);
       }
+      if (!isCurrent()) { return; }
+      lastLoadedMapRef.current = `${mapName}:${modifiedAt}`;
+      setPreviewMapName(mapName);
       setPreviewCloud(preview);
       setTopologyNodes(topologyResponse.data.nodes);
       setTopologyEdges(topologyResponse.data.edges);
-      setSelectedTargetNode('');
-      window.setTimeout(() => viewerRef.current?.resetView(), 0);
+      setSelectedTargetNode((target) => topologyResponse.data.nodes.some((node) => node.name === target) ? target : '');
+      window.setTimeout(() => { if (isCurrent()) { viewerRef.current?.resetView(); } }, 0);
     } catch (err) {
+      if (!isCurrent()) { return; }
       lastLoadedMapRef.current = '';
+      setPreviewMapName('');
       setError(err instanceof Error ? err.message : '地图预览加载失败');
       setPreviewCloud(null);
       setTopologyNodes([]);
       setTopologyEdges([]);
       setSelectedTargetNode('');
     } finally {
-      setPreviewLoading(false);
+      if (isCurrent()) { setPreviewLoading(false); }
     }
   }, []);
 
@@ -290,25 +300,29 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
 
   useEffect(() => {
     if (!active || !selectedMapName || selectedMapModifiedAt === undefined) { return; }
+    let current = true;
     const mapVersion = `${selectedMapName}:${selectedMapModifiedAt}`;
     if (lastLoadedMapRef.current !== mapVersion) {
-      lastLoadedMapRef.current = mapVersion;
-      loadPreview(selectedMapName, selectedMapModifiedAt);
-      return;
+      setPreviewMapName('');
+      setPreviewCloud(null);
+      setTopologyNodes([]);
+      setTopologyEdges([]);
+      setSelectedTargetNode('');
     }
-    topologyAPI.getMap(selectedMapName)
-      .then((response) => {
-        setTopologyNodes(response.data.nodes);
-        setTopologyEdges(response.data.edges);
-      })
-      .catch(() => undefined);
-  }, [active, loadPreview, selectedMapModifiedAt, selectedMapName]);
+    void loadPreview(selectedMapName, selectedMapModifiedAt, () => current);
+    return () => { current = false; };
+  }, [active, loadPreview, previewRefresh, selectedMapModifiedAt, selectedMapName]);
 
   const handleSelectMap = (map: MapInfo) => {
     const isSameMap = selectedMapName === map.name;
     if (isSameMap) {
       return;
     }
+    operationEpoch.current += 1;
+    setPreviewMapName('');
+    setPreviewCloud(null);
+    setTopologyNodes([]);
+    setTopologyEdges([]);
     setSelectedMapName(map.name);
     setSelectedPose(null);
     setNavigationStarted(false);
@@ -474,7 +488,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     }
   };
 
-  const goalBlockReason = navigationBlockReason({
+  const goalBlockReason = selectedMap && !mapContextReady
+    ? '地图拓扑尚未加载完成，请稍候或刷新地图'
+    : navigationStarted && backendStatus?.active_navigation_map_name !== selectedMapName
+      ? '所选地图与运行地图不一致，请切回运行地图，或停止后重新启动所选地图'
+      : navigationBlockReason({
     mapSelected: Boolean(selectedMap), nodesRunning: navigationStarted,
     localized: relocalizationLocked, outputEnabled: bridgeMotionEnabled,
     taskActive: navigationStatus?.active === true,
@@ -515,7 +533,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
         </Typography>
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ '& .MuiButton-root': { minHeight: 44, flex: { xs: '1 1 120px', sm: '0 0 auto' } } }}>
           <Tooltip title="刷新地图">
-            <IconButton aria-label="刷新地图" onClick={loadMaps} disabled={loading} sx={{ width: 44, height: 44 }}>
+            <IconButton aria-label="刷新地图" onClick={() => { void loadMaps(); setPreviewRefresh((value) => value + 1); }} disabled={loading} sx={{ width: 44, height: 44 }}>
               {pending.includes('maps') ? <CircularProgress size={20} /> : <RefreshIcon />}
             </IconButton>
           </Tooltip>
