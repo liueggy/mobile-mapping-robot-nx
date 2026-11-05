@@ -65,3 +65,18 @@
 - TypeScript和生产构建通过（最终构建见/tmp/web_phase2_terminal_build.log），定向ESLint通过；7项工作流与14项状态断言通过，mock语法检查通过。既有大bundle警告保留。
 - 本机证据output/playwright/phase2-terminal-succeeded.png、phase2-terminal-canceled.png、phase2-terminal-timeout.png、phase2-goal-rejected.png、phase2-disconnected.png；对应terminal/disconnect/workflow-check.js保留复现。
 - 阶段2软件流程验收通过，后续进入阶段3布局与移动端。限制：终态由模拟注入，未验证真实ROS执行；已发POST与停止的服务端并发顺序、快速切图旧预览回填仍未在本阶段解决，后者列入阶段4。未重启真实服务、未发送真实控制命令、未推送或合并main。
+
+
+## 阶段3 基础布局与移动端验收（2026-11-05）
+
+- 公共正文改系统中文无衬线，代码日志保留等宽；减少卡片阴影；按钮/图标按钮44px，尊重减少动态效果设置。
+- 手机头部允许换行；页签移动端滚动按钮、tab/tabpanel关联、main/nav语义和可见键盘焦点；页签仍保活。页脚显示当前站点，去掉固定localhost和未经核验的真实ROS模式字样。
+- 各功能页顶栏换行、防收缩溢出；导航地图高度380/500/660px，桌面选图/地图/定位三列，手机单列。
+- 诊断详情默认折叠，长串断行；展开JSON总高度320px内滚动，保留原文/编号。实际注入长诊断验证高度319.99px，无横向溢出。
+- 发现并修复模拟端/ros/odom返回空数组导致拓扑页读取pose异常；补齐里程计、轨迹和点云结构。不是实车数据。
+- Chrome在1440、390、360px三个宽度逐页打开建图/导航/拓扑/复合拓扑/诊断，共15项检查，无文档横向溢出、最终pageerror为0。初轮模拟数据错误有明确修复，不将初轮失败算通过。
+- Chrome验证切页后X=0.25及目标p1保留、方向键焦点可见、Enter切页和tabpanel关联；最终完整模拟导航UI流程复测通过。
+- 全部修改文件定向ESLint、TypeScript、生产构建通过（46.37s）；14项状态断言和7项工作流断言通过；原大bundle警告留阶段5。
+- 本机证据output/playwright/phase3-1440-navigation.png、phase3-390-navigation.png、phase3-360-navigation.png、phase3-390-mapping.png、phase3-390-topology.png、phase3-long-diagnostic.png；同目录responsive/accessibility/diagnostic-check.js保留复现。桌面和手机导航截图已目视检查。
+- 只重启5174模拟进程；未启动第二个ROS后端、未改真实地图、未发送真实控制命令、未重启真实服务。main保持26ffe9a，未推送/合并。
+- 阶段3基础布局软件验收通过；真实iOS Safari/安卓浏览器触控与现场导航仍未实测。下一阶段处理拓扑地图交互及快速切图旧响应隔离。
