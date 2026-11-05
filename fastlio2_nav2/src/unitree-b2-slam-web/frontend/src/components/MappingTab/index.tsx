@@ -364,6 +364,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
 
         <Box sx={{ minHeight: 620, backgroundColor: '#101418', overflow: 'hidden', position: 'relative' }}>
           <PointCloud3DView
+            active={active}
             ref={viewerRef}
             odometry={mappingRunning ? liveView.odometry : null}
             trajectory={mappingRunning ? liveView.trajectory : null}

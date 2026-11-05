@@ -35,6 +35,7 @@ export interface LiveSceneTransform {
 const EMPTY_PCD_LAYERS: PointCloudLayer[] = [];
 
 interface PointCloud3DViewProps {
+  active?: boolean;
   odometry: Odometry | null;
   trajectory: Trajectory | null;
   worldCloud: VizCloud | null;
@@ -208,6 +209,7 @@ function trajectoryMatchesDisplayFrame(trajectory: Trajectory | null, requiredDi
 const PointCloud3DView = forwardRef<PointCloud3DViewHandle, PointCloud3DViewProps>(
   (
     {
+      active = true,
       odometry,
       trajectory,
       worldCloud,
@@ -254,6 +256,9 @@ const PointCloud3DView = forwardRef<PointCloud3DViewHandle, PointCloud3DViewProp
     const topologyGroupRef = useRef<THREE.Group | null>(null);
 
     const animationRef = useRef<number | null>(null);
+    const activeRef = useRef(active);
+    activeRef.current = active;
+    const loopControlRef = useRef<{ start: () => void; stop: () => void } | null>(null);
     const autoFramedRef = useRef(false);
 
     // Body cloud history: 存储最近 N 帧的 body 点（世界坐标系变换后）
@@ -559,14 +564,28 @@ const PointCloud3DView = forwardRef<PointCloud3DViewHandle, PointCloud3DViewProp
       resize();
 
       const animate = () => {
+        animationRef.current = null;
+        if (!activeRef.current || document.hidden) { return; }
         controls.update();
         renderer.render(scene, camera);
         animationRef.current = requestAnimationFrame(animate);
       };
-      animate();
+      const stop = () => {
+        if (animationRef.current !== null) { cancelAnimationFrame(animationRef.current); }
+        animationRef.current = null;
+      };
+      const start = () => {
+        if (animationRef.current === null && activeRef.current && !document.hidden) {
+          resize();
+          animationRef.current = requestAnimationFrame(animate);
+        }
+      };
+      loopControlRef.current = { start, stop };
+      start();
 
       return () => {
-        if (animationRef.current !== null) { cancelAnimationFrame(animationRef.current); }
+        stop();
+        loopControlRef.current = null;
         resizeObserver.disconnect();
         controls.dispose();
         renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
@@ -600,6 +619,19 @@ const PointCloud3DView = forwardRef<PointCloud3DViewHandle, PointCloud3DViewProp
         container.removeChild(renderer.domElement);
       };
     }, []);
+
+    useEffect(() => {
+      const syncVisibility = () => {
+        if (active && !document.hidden) { loopControlRef.current?.start(); }
+        else { loopControlRef.current?.stop(); }
+      };
+      syncVisibility();
+      document.addEventListener('visibilitychange', syncVisibility);
+      return () => {
+        document.removeEventListener('visibilitychange', syncVisibility);
+        loopControlRef.current?.stop();
+      };
+    }, [active]);
 
     const clearCurrentLiveLayer = useCallback(() => {
       accumulatedWorldEntriesRef.current = [];

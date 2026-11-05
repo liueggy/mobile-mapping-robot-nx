@@ -744,6 +744,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
 
         <Box sx={{ height: { xs: 380, sm: 500, lg: 660 }, minWidth: 0, backgroundColor: '#101418', overflow: 'hidden', position: 'relative' }}>
           <PointCloud3DView
+            active={active}
             ref={viewerRef}
             odometry={navigationVisualSessionId !== null ? liveView.odometry : null}
             trajectory={navigationVisualSessionId !== null ? liveView.trajectory : null}

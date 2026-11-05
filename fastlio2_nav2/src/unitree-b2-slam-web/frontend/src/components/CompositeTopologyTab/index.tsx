@@ -364,6 +364,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
 
         <Paper variant="outlined" sx={{ minHeight: 680, overflow: 'hidden' }}>
           <PointCloud3DView
+            active={active}
             odometry={liveDataMatchesSession ? liveView.odometry : null}
             trajectory={liveDataMatchesSession ? liveView.trajectory : null}
             worldCloud={liveDataMatchesSession ? liveView.clouds?.world ?? null : null}

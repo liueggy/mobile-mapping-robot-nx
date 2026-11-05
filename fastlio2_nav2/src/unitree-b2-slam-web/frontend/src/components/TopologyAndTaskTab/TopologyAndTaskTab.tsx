@@ -543,6 +543,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
 
               <Box sx={{ height: { xs: 480, lg: 640 }, borderRadius: 1, overflow: 'hidden' }}>
                 <PointCloud3DView
+            active={active}
                   ref={viewerRef}
                   odometry={liveView.odometry}
                   trajectory={liveView.trajectory}
