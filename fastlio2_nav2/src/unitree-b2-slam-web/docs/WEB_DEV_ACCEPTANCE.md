@@ -24,3 +24,16 @@
 - 只读GET /health正常，nav-system、c50c-serial、c50c-control-web active；没有发送控制请求、启停服务或修改地图。
 - 构建不等于浏览器验收：本阶段未做截图/e2e/实车测试。前端源码由5173热更新；后端Python修改尚未重启加载。
 - 下一阶段先建立独立预览/模拟数据边界，再推进导航工作流和布局；没有预览隔离前不大规模改UI或另起连接实车的后端。
+
+
+## 阶段2 第一批验收（2026-11-05）
+
+- 新增导航准备五步面板：地图、节点、定位、输出、任务；不把软件就绪当硬件实测结论。
+- 发送前重新GET状态，校验定位/使能/任务互斥及运行地图匹配；网络失败不进入POST。
+- 7场景工作流测试、定向ESLint、TypeScript和生产构建通过（49.79s，原大bundle警告保留）。
+- 独立mock预览5174无proxy/上游/ROS，所有POST只改模拟内存，黄色模拟标记；现有8000健康检查正常。
+- 电脑Chrome+Playwright实际打开导航页，保存idle/started/locked/unknown/ready/moving/failed全页截图；unknown已锁定但输出null、moving执行中均实测发送按钮disabled。
+- ready选p1按钮enabled，实际点击仅产生`POST /api/nav/single MOCK ONLY`；浏览器console error 0。
+- 本机证据：output/playwright/phase2-ready-send.png、phase2-unknown-confirmed.png、phase2-moving-confirmed.png等。截图为模拟数据，不是实车截图。
+- 未执行绕过disabled的浏览器竞态注入，未验证网络状态刚变化的真实车辆行为；fresh GET handler已源码审查。
+- 阶段2仍待局部loading、重复操作和更多错误恢复流程；尚未宣称整阶段全部完成。main未更改、未推送。
