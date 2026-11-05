@@ -31,7 +31,7 @@ export default function AppLayout() {
   };
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh', minWidth: 0 }}>
       {/* Header */}
       <AppBar
         position="static"
@@ -41,8 +41,8 @@ export default function AppLayout() {
           boxShadow: '0 2px 8px rgba(0, 0, 0, 0.4)',
         }}
       >
-        <Toolbar>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexGrow: 1 }}>
+        <Toolbar sx={{ gap: 1.5, flexWrap: 'wrap', py: 1.5, px: { xs: 2, sm: 3 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 2 }, flexGrow: 1, minWidth: 0, flexWrap: 'wrap' }}>
             <Typography
               variant="h6"
               sx={{
@@ -53,11 +53,13 @@ export default function AppLayout() {
             >
               linsu labs
             </Typography>
-            <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(255, 255, 255, 0.2)' }} />
+            <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', sm: 'block' }, borderColor: 'rgba(255, 255, 255, 0.2)' }} />
             <Typography
               variant="subtitle1"
               sx={{
                 color: 'text.secondary',
+                width: { xs: '100%', sm: 'auto' },
+                fontSize: { xs: '0.8rem', sm: '1rem' },
                 fontWeight: 400,
                 letterSpacing: '0.02em',
               }}
@@ -71,6 +73,7 @@ export default function AppLayout() {
 
       {/* Tabs Navigation */}
       <Paper
+        component="nav" aria-label="功能导航"
         sx={{
           backgroundColor: '#0f1821',
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
@@ -83,6 +86,8 @@ export default function AppLayout() {
             onChange={handleTabChange}
             variant="scrollable"
             scrollButtons="auto"
+            allowScrollButtonsMobile
+            aria-label="机器人功能页签"
             sx={{
               '& .MuiTab-root': {
                 minHeight: 56,
@@ -102,11 +107,11 @@ export default function AppLayout() {
               },
             }}
           >
-            <Tab label="建图/地图" />
-            <Tab label="导航与重定位" />
-            <Tab label="拓扑编辑" />
-            <Tab label="复合拓扑" />
-            <Tab label="诊断" />
+            <Tab id="workspace-tab-0" aria-controls="workspace-panel-0" label="建图/地图" />
+            <Tab id="workspace-tab-1" aria-controls="workspace-panel-1" label="导航与重定位" />
+            <Tab id="workspace-tab-2" aria-controls="workspace-panel-2" label="拓扑编辑" />
+            <Tab id="workspace-tab-3" aria-controls="workspace-panel-3" label="复合拓扑" />
+            <Tab id="workspace-tab-4" aria-controls="workspace-panel-4" label="诊断" />
           </Tabs>
         </Container>
       </Paper>
@@ -114,24 +119,26 @@ export default function AppLayout() {
       {/* Main Content */}
       <Container
         maxWidth="xl"
+        component="main"
         sx={{
-          flex: 1,
-          py: 4,
+          flex: 1, minWidth: 0,
+          px: { xs: 2, sm: 3 },
+          py: { xs: 2, md: 3 },
         }}
       >
-        <Box role="tabpanel" hidden={tabValue !== 0}>
+        <Box role="tabpanel" id="workspace-panel-0" aria-labelledby="workspace-tab-0" hidden={tabValue !== 0} sx={{ minWidth: 0 }}>
           {mountedTabs.has(0) && <MappingTab active={tabValue === 0} />}
         </Box>
-        <Box role="tabpanel" hidden={tabValue !== 1}>
+        <Box role="tabpanel" id="workspace-panel-1" aria-labelledby="workspace-tab-1" hidden={tabValue !== 1} sx={{ minWidth: 0 }}>
           {mountedTabs.has(1) && <NavigationTab active={tabValue === 1} />}
         </Box>
-        <Box role="tabpanel" hidden={tabValue !== 2}>
+        <Box role="tabpanel" id="workspace-panel-2" aria-labelledby="workspace-tab-2" hidden={tabValue !== 2} sx={{ minWidth: 0 }}>
           {mountedTabs.has(2) && <TopologyAndTaskTab active={tabValue === 2} />}
         </Box>
-        <Box role="tabpanel" hidden={tabValue !== 3}>
+        <Box role="tabpanel" id="workspace-panel-3" aria-labelledby="workspace-tab-3" hidden={tabValue !== 3} sx={{ minWidth: 0 }}>
           {mountedTabs.has(3) && <CompositeTopologyTab active={tabValue === 3} />}
         </Box>
-        <Box role="tabpanel" hidden={tabValue !== 4}>
+        <Box role="tabpanel" id="workspace-panel-4" aria-labelledby="workspace-tab-4" hidden={tabValue !== 4} sx={{ minWidth: 0 }}>
           {mountedTabs.has(4) && <VisualizationTab active={tabValue === 4} />}
         </Box>
       </Container>
@@ -152,11 +159,11 @@ export default function AppLayout() {
             align="center"
             sx={{
               color: 'text.secondary',
-              fontFamily: 'monospace',
+              overflowWrap: 'anywhere',
               fontSize: '0.75rem',
             }}
           >
-            后端: http://localhost:8000 | 前端: http://localhost:5173 | 真实 ROS 模式
+            当前站点：{window.location.host}
           </Typography>
         </Container>
       </Box>
