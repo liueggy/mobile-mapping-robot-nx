@@ -37,3 +37,18 @@
 - 本机证据：output/playwright/phase2-ready-send.png、phase2-unknown-confirmed.png、phase2-moving-confirmed.png等。截图为模拟数据，不是实车截图。
 - 未执行绕过disabled的浏览器竞态注入，未验证网络状态刚变化的真实车辆行为；fresh GET handler已源码审查。
 - 阶段2仍待局部loading、重复操作和更多错误恢复流程；尚未宣称整阶段全部完成。main未更改、未推送。
+
+
+## 阶段2 第二批验收（2026-11-05，重启恢复后）
+
+- 恢复时确认web_dev干净，HEAD b0815a6，前批提交和5174模拟进程均保留，未重复实施。
+- 导航操作同步pending防重入；普通操作互斥，停止任务/停止速度独立去重且可在其他请求等待时使用。地图刷新、启动和发目标分别显示等待图标。
+- 目标发送前GET等待期间点击停止会更新代次，旧目标不再进入POST；已发出的POST无法从前端撤销，不宣称解决服务端执行竞态。
+- 导航页状态轮询改为完成后调度，隐藏/卸载取消；不再由地图预览或操作刷新后强制覆盖定位锁定结果。
+- mock增加有限次数延迟/HTTP失败、请求记录及故障清空；停止速度切为locked，unknown保留锁定但输出未知。只重启5174模拟进程。
+- TypeScript、定向ESLint、7场景工作流、Hook/Provider行为和8项状态断言通过；生产构建46.15s通过，原大bundle警告保留。
+- 实际Chrome模拟验证：同步连续点击两次只收到1次目标POST；延迟4秒返回503后显示错误且按钮恢复；手动重试成功，无自动重试。
+- 实际Chrome拦截发送前status响应：两个停止按钮均可用；点击停止速度后释放status，记录1次停止POST、0次目标POST。
+- 本机证据：output/playwright/phase2-failure-recovery.png、phase2-pending-stop-available.png、phase2-stop-cancels-pending-goal.png；同目录两个check.js保留复现步骤。截图已目视核对等待和停止可用状态。
+- 真实8000只读health仍healthy；没有发送真实控制命令、改用户地图或重启真实服务。main仍26ffe9a，未推送。
+- 阶段2仍待完整模拟到达/取消/超时及业务拒绝链路和后续布局验收；本批不标记整阶段全部完成。
