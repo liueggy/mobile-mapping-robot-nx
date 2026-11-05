@@ -15,4 +15,7 @@ assert.equal(statusIsStale(100, null, 200), false);
 assert.equal(statusIsStale(100, null, 10101), true);
 assert.equal(statusIsStale(100, '网络错误', 200), true);
 assert.equal(statusIsStale(null, null, 200), true);
-console.log('runtime status: 8 assertions passed');
+for (const [state, severity] of [['succeeded','success'],['canceled','warning'],['failed','warning'],['moving','info'],['paused','info'],['unknown','info']]) {
+  assert.equal(navigationSummary({...base,navigation_status:{state,active:false,message:state}}).severity,severity);
+}
+console.log('runtime status: 14 assertions passed');

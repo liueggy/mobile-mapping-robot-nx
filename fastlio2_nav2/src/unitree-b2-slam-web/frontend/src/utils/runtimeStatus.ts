@@ -14,7 +14,7 @@ export function navigationSummary(status: SystemStatus | null) {
     label: null,
     message: task?.message ?? '',
     severity: task?.state === 'failed' || task?.state === 'canceled' ? 'warning' as const
-      : task?.active ? 'info' as const : 'success' as const,
+      : task?.state === 'succeeded' ? 'success' as const : 'info' as const,
   };
 }
 

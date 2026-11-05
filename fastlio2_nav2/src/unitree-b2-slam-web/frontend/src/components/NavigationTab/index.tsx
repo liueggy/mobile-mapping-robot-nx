@@ -400,8 +400,6 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       const response = await navigationAPI.stop();
       setFeedback(response.data);
       await refreshBackendStatus();
-      setNavigationStarted(false);
-      setRelocalizationLocked(false);
       setSelectedTargetNode('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '停止失败');

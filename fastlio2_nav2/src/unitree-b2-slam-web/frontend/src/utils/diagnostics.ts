@@ -11,7 +11,7 @@ const states: Record<string, string> = {
   HEALTHY: '健康', UNKNOWN: '未知', WARNING: '警告', SUSPECT: '待确认', HARD_FAULT: '硬故障', STALE: '已过期',
   idle: '空闲', stopped: '已停止', sent: '目标已发送', moving: '行驶中', paused: '已暂停',
   blocked_waiting: '遇障等待', blocked_failed: '等待障碍超时', failed: '执行失败',
-  succeeded: '已到达', launch_started: '节点已启动，等待重定位',
+  canceled: '已取消', succeeded: '已到达', launch_started: '节点已启动，等待重定位',
 };
 export const stateLabel = (value: string): string => states[value] ?? value;
 export const evidenceLabel: Record<string, string> = {
