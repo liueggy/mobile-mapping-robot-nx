@@ -62,18 +62,19 @@ const EdgePanel: React.FC<EdgePanelProps> = ({
   const canCreate = Boolean(startNode && endNode && startNode !== endNode && nodeByName.has(startNode) && nodeByName.has(endNode));
 
   useEffect(() => {
-    if (selectedNodes.length >= 2) {
-      setStartNode(selectedNodes[selectedNodes.length - 2]);
-      setEndNode(selectedNodes[selectedNodes.length - 1]);
+    const validSelected = selectedNodes.filter((name) => nodeByName.has(name));
+    if (validSelected.length >= 2) {
+      setStartNode(validSelected[validSelected.length - 2]);
+      setEndNode(validSelected[validSelected.length - 1]);
       return;
     }
-    if (!startNode && nodes[0]) {
-      setStartNode(nodes[0].name);
+    if (!nodeByName.has(startNode)) {
+      setStartNode(nodes[0]?.name ?? '');
     }
-    if (!endNode && nodes[1]) {
-      setEndNode(nodes[1].name);
+    if (!nodeByName.has(endNode)) {
+      setEndNode(nodes[1]?.name ?? '');
     }
-  }, [endNode, nodes, selectedNodes, startNode]);
+  }, [endNode, nodeByName, nodes, selectedNodes, startNode]);
 
   const handleCreateEdge = () => {
     const start = nodeByName.get(startNode);
@@ -166,7 +167,7 @@ const EdgePanel: React.FC<EdgePanelProps> = ({
           disabled={loading || !canCreate}
           fullWidth
         >
-          添加边
+          添加双向边
         </Button>
       </Stack>
 
@@ -185,6 +186,7 @@ const EdgePanel: React.FC<EdgePanelProps> = ({
                 secondaryAction={
                   <Tooltip title="删除边">
                     <IconButton
+                      aria-label={`删除边 ${edge.name}`}
                       edge="end"
                       size="small"
                       color="error"
@@ -198,7 +200,7 @@ const EdgePanel: React.FC<EdgePanelProps> = ({
               >
                 <ListItemText
                   primary={edge.name}
-                  secondary={`${edge.start_node} -> ${edge.end_node} / ${edge.length.toFixed(2)}m / v ${edge.speed.toFixed(2)}`}
+                  secondary={`${edge.start_node} ${edge.bidirectional === false ? '→' : '↔'} ${edge.end_node} / ${edge.length.toFixed(2)}m / v ${edge.speed.toFixed(2)}`}
                   primaryTypographyProps={{ fontFamily: 'monospace', fontSize: '0.875rem' }}
                   secondaryTypographyProps={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
                 />

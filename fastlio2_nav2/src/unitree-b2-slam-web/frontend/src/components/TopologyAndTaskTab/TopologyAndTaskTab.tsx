@@ -75,6 +75,18 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
   const [currentPosition, setCurrentPosition] = useState<CurrentPosition | null>(null);
   const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const writePending = useRef(false);
+  const [writing, setWriting] = useState(false);
+  const contextGeneration = useRef(0);
+  const selectedMapRef = useRef(selectedMapName);
+  selectedMapRef.current = selectedMapName;
+  const [loadedMapName, setLoadedMapName] = useState('');
+  const beginWrite = () => {
+    if (writePending.current || loading || loadedMapName !== selectedMapName || !selectedMapName) return false;
+    writePending.current = true;
+    setWriting(true);
+    return true;
+  };
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const liveView = useLiveRosView(active, 800);
@@ -151,6 +163,10 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
 
   const loadMapContext = useCallback(async (mapName: string, modifiedAt?: number) => {
     if (!mapName) { return; }
+    const generation = ++contextGeneration.current;
+    setLoadedMapName('');
+    setPcdMap(null);
+    applyTopology([], []);
     setLoading(true);
     setError('');
     setSuccess('');
@@ -162,56 +178,55 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
         preview = previewResponse.data;
         setCachedPreview(mapName, preview, modifiedAt);
       }
+      if (generation !== contextGeneration.current || selectedMapRef.current !== mapName) return;
+      setLoadedMapName(mapName);
       setPcdMap(preview);
       applyTopology(topologyResponse.data.nodes, topologyResponse.data.edges);
     } catch (err) {
+      if (generation !== contextGeneration.current || selectedMapRef.current !== mapName) return;
       lastLoadedMapRef.current = '';
       setPcdMap(null);
       applyTopology([], []);
       setError(`加载地图拓扑失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      if (generation === contextGeneration.current) setLoading(false);
     }
   }, [applyTopology]);
 
-  const reloadTopology = useCallback(async () => {
-    if (!selectedMapName) { return; }
-    try {
-      const response = await topologyAPI.getMap(selectedMapName);
-      applyTopology(response.data.nodes, response.data.edges);
-    } catch (err) {
-      setError(`刷新拓扑失败：${getErrorMessage(err)}`);
-    }
-  }, [applyTopology, selectedMapName]);
+  const reloadTopology = useCallback(async (mapName: string, generation: number) => {
+    const response = await topologyAPI.getMap(mapName);
+    if (selectedMapRef.current === mapName && contextGeneration.current === generation) applyTopology(response.data.nodes, response.data.edges);
+  }, [applyTopology]);
 
-  const loadPosition = useCallback(async () => {
-    try {
-      const response = await positionAPI.getCurrent();
-      setCurrentPosition(response.data);
-    } catch {
-      setCurrentPosition(null);
-    }
-  }, []);
+
 
   useEffect(() => {
-    if (!active) { return; }
+    if (!active) { contextGeneration.current += 1; lastLoadedMapRef.current = ''; return; }
     loadMaps();
   }, [active, loadMaps]);
 
   useEffect(() => {
-    if (!active || !selectedMapName || selectedMapModifiedAt === undefined) { return; }
+    if (!active || writing || !selectedMapName || selectedMapModifiedAt === undefined) { return; }
     const mapVersion = `${selectedMapName}:${selectedMapModifiedAt}`;
     if (lastLoadedMapRef.current === mapVersion) { return; }
     lastLoadedMapRef.current = mapVersion;
     loadMapContext(selectedMapName, selectedMapModifiedAt);
-  }, [active, loadMapContext, selectedMapModifiedAt, selectedMapName]);
+  }, [active, writing, loadMapContext, selectedMapModifiedAt, selectedMapName]);
 
   useEffect(() => {
     if (!active) { return; }
-    loadPosition();
-    const interval = window.setInterval(loadPosition, 2000);
-    return () => window.clearInterval(interval);
-  }, [active, loadPosition]);
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const response = await positionAPI.getCurrent();
+        if (!cancelled) setCurrentPosition(response.data);
+      } catch { if (!cancelled) setCurrentPosition(null); }
+      if (!cancelled) timer = window.setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [active]);
 
   const markTopologySaved = () => {
     // Editing topology does not change the PCD. Keep its preview cache valid
@@ -226,50 +241,79 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
     if (!window.confirm(`确认清空地图「${selectedMapName}」的全部拓扑点和边？`)) {
       return;
     }
+    if (!beginWrite()) return;
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
     try {
       const response = await topologyAPI.clearMap(selectedMapName);
+      if (response.data.feedback !== 1) throw new Error(response.data.notice || '操作被拒绝');
+      if (!isCurrent()) return;
       applyTopology([], []);
       setSuccess(response.data.notice);
       markTopologySaved();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(`清空拓扑失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
   const handleDeleteNode = async (name: string) => {
+    if (!beginWrite()) return;
+    if (!window.confirm(`确认删除地图「${selectedMapName}」中的点「${name}」及关联边？`)) { writePending.current = false; setWriting(false); return; }
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
     try {
       const response = await topologyAPI.deleteItem(name, selectedMapName);
-      await reloadTopology();
+      if (response.data.feedback !== 1) throw new Error(response.data.notice || '操作被拒绝');
+      await reloadTopology(mapName, generation);
+      if (!isCurrent()) return;
       setSuccess(response.data.notice);
       markTopologySaved();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(`删除拓扑点失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
   const handleDeleteEdge = async (name: string) => {
+    if (!beginWrite()) return;
+    if (!window.confirm(`确认删除地图「${selectedMapName}」中的边「${name}」？`)) { writePending.current = false; setWriting(false); return; }
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
     try {
       const response = await topologyAPI.deleteItem(name, selectedMapName);
-      await reloadTopology();
+      if (response.data.feedback !== 1) throw new Error(response.data.notice || '操作被拒绝');
+      await reloadTopology(mapName, generation);
+      if (!isCurrent()) return;
       setSuccess(response.data.notice);
       markTopologySaved();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(`删除拓扑边失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -279,42 +323,70 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
       return;
     }
     const waypointName = name.trim() || nextNodeName();
+    if (!beginWrite()) return;
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
     try {
+      const fresh = (await statusAPI.getStatus()).data;
+      if (!isCurrent()) return;
+      if (fresh.active_navigation_map_name !== mapName || fresh.localization_locked !== true || fresh.navigation_running !== true) throw new Error('当前定位地图与所选地图不一致或定位未锁定，请先完成所选地图重定位');
       const response = await positionAPI.recordWaypoint(waypointName, connectFrom || null, selectedMapName);
-      await reloadTopology();
+      if (response.data.feedback !== 1) throw new Error(response.data.notice || '操作被拒绝');
+      await reloadTopology(mapName, generation);
+      if (!isCurrent()) return;
       setSuccess(response.data.notice);
       markTopologySaved();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(`记录当前位置失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
   const handleCreateEdge = async (edge: Edge) => {
+    if (edge.start_node === edge.end_node || !nodes.some(n => n.name === edge.start_node) || !nodes.some(n => n.name === edge.end_node) || !Number.isFinite(edge.speed) || edge.speed <= 0 || !Number.isFinite(edge.length) || edge.length <= 0) { setError('边的端点、长度或速度无效'); return; }
+    if (edges.some(e => (e.start_node === edge.start_node && e.end_node === edge.end_node) || ((e.bidirectional !== false || edge.bidirectional !== false) && e.start_node === edge.end_node && e.end_node === edge.start_node))) { setError('这两个点之间已存在可通行的边'); return; }
+    if (!beginWrite()) return;
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
     try {
       const response = await topologyAPI.addEdge(edge, selectedMapName);
-      await reloadTopology();
+      if (response.data.feedback !== 1) throw new Error(response.data.notice || '操作被拒绝');
+      await reloadTopology(mapName, generation);
+      if (!isCurrent()) return;
       setSuccess(response.data.notice);
       markTopologySaved();
     } catch (err) {
+      if (!isCurrent()) return;
       setError(`添加拓扑边失败：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
   const handleConnectSelectedNodes = async () => {
     if (selectedNodes.length < 2) { return; }
+    if (!beginWrite()) return;
+    const mapName = selectedMapName;
+    const generation = contextGeneration.current;
+    const isCurrent = () => selectedMapRef.current === mapName && contextGeneration.current === generation;
     setLoading(true);
     setError('');
     setSuccess('');
+    let created = 0;
     try {
       const nodeByName = new Map(nodes.map((node) => [node.name, node]));
       for (let index = 0; index < selectedNodes.length - 1; index += 1) {
@@ -322,9 +394,9 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
         const end = nodeByName.get(selectedNodes[index + 1]);
         if (!start || !end) { continue; }
         const edgeName = `${start.name}_to_${end.name}`;
-        if (edges.some((edge) => edge.name === edgeName)) { continue; }
+        if (edges.some((edge) => edge.name === edgeName || (edge.start_node === start.name && edge.end_node === end.name) || (edge.start_node === end.name && edge.end_node === start.name))) { continue; }
         const length = distanceBetween(start, end);
-        await topologyAPI.addEdge({
+        const response = await topologyAPI.addEdge({
           name: edgeName,
           start_node: start.name,
           end_node: end.name,
@@ -335,14 +407,22 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
           obstacle_policy: 'stop_wait',
           bidirectional: true,
         }, selectedMapName);
+        if (response.data.feedback !== 1) throw new Error(response.data.notice);
+        created += 1;
+        if (!isCurrent()) return;
       }
-      await reloadTopology();
+      await reloadTopology(mapName, generation);
+      if (!isCurrent()) return;
       setSuccess('已按选中顺序生成拓扑边。');
       markTopologySaved();
     } catch (err) {
-      setError(`生成拓扑边失败：${getErrorMessage(err)}`);
+      if (!isCurrent()) return;
+      setError(`生成拓扑边失败（已成功 ${created} 条）：${getErrorMessage(err)}`);
     } finally {
-      setLoading(false);
+      try { await reloadTopology(mapName, generation); } catch (err) { if (isCurrent()) setError(`回读拓扑失败，请刷新确认：${getErrorMessage(err)}`); }
+      writePending.current = false;
+      setWriting(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -362,7 +442,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
             label="地图"
             value={selectedMapName}
             onChange={(event) => setSelectedMapName(event.target.value)}
-            disabled={loading || maps.length === 0}
+            disabled={loading || writing || maps.length === 0}
           >
             {maps.map((map) => (
               <MenuItem key={map.name} value={map.name}>
@@ -381,7 +461,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
             lastLoadedMapRef.current = `${selectedMap.name}:${selectedMap.modified_at}`;
             loadMapContext(selectedMap.name, selectedMap.modified_at);
           }}
-          disabled={loading || !selectedMapName}
+          disabled={loading || writing || !selectedMapName}
         >
           刷新
         </Button>
@@ -419,7 +499,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
               onConnectSelectedNodes={handleConnectSelectedNodes}
               onClearMap={handleClearMap}
               onDeleteNode={handleDeleteNode}
-              loading={loading}
+              loading={loading || writing || loadedMapName !== selectedMapName}
             />
 
             <PositionPanel
@@ -427,7 +507,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
               selectedMapName={selectedMapName}
               selectedConnectFrom={connectFrom}
               onRecordWaypoint={handleRecordWaypoint}
-              loading={loading}
+              loading={loading || writing || loadedMapName !== selectedMapName}
               recordDisabledReason={recordDisabledReason}
               defaultWaypointName={nextNodeName()}
             />
@@ -486,12 +566,13 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
         <Grid item xs={12} lg={3}>
           <Stack spacing={2}>
             <EdgePanel
+              key={selectedMapName}
               nodes={nodes}
               edges={edges}
               selectedNodes={selectedNodes}
               onCreateEdge={handleCreateEdge}
               onDeleteEdge={handleDeleteEdge}
-              loading={loading}
+              loading={loading || writing || loadedMapName !== selectedMapName}
             />
 
             <Button
@@ -500,7 +581,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
               variant="outlined"
               startIcon={<DeleteForever />}
               onClick={handleClearMap}
-              disabled={loading || !selectedMapName || (nodes.length === 0 && edges.length === 0)}
+              disabled={loading || writing || loadedMapName !== selectedMapName || !selectedMapName || (nodes.length === 0 && edges.length === 0)}
             >
               清空当前地图拓扑
             </Button>

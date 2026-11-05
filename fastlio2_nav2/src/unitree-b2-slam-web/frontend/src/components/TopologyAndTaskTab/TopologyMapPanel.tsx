@@ -132,6 +132,7 @@ const TopologyMapPanel: React.FC<TopologyMapPanelProps> = ({
                       </Button>
                       <Tooltip title="删除拓扑点">
                         <IconButton
+                          aria-label={`删除拓扑点 ${node.name}`}
                           edge="end"
                           size="small"
                           onClick={() => onDeleteNode(node.name)}
