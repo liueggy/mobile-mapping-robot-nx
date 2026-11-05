@@ -80,3 +80,20 @@
 - 本机证据output/playwright/phase3-1440-navigation.png、phase3-390-navigation.png、phase3-360-navigation.png、phase3-390-mapping.png、phase3-390-topology.png、phase3-long-diagnostic.png；同目录responsive/accessibility/diagnostic-check.js保留复现。桌面和手机导航截图已目视检查。
 - 只重启5174模拟进程；未启动第二个ROS后端、未改真实地图、未发送真实控制命令、未重启真实服务。main保持26ffe9a，未推送/合并。
 - 阶段3基础布局软件验收通过；真实iOS Safari/安卓浏览器触控与现场导航仍未实测。下一阶段处理拓扑地图交互及快速切图旧响应隔离。
+
+
+## 阶段4 拓扑与地图交互验收（2026-11-05）
+
+- 导航预览和拓扑按所选地图/请求代次隔离，切图清空旧上下文，未就绪禁用编辑/发送。导航地图与运行地图不同有明确阻止原因；刷新可重试失败加载。
+- 拓扑写操作同步防重入，写入期间锁定地图选择，隐藏再显示不解除锁；完成后重新回读。HTTP200 feedback=0报失败，不误清空或报成功。
+- 端点/长度/速度检查，按端点和双向性去重；边列表显示↔/→，创建明确为双向。切图后起终点按当前节点集合重新校验，修复初轮浏览器发现的p0/p1残留。
+- 删除点/边和清空确认含地图范围；批量连边部分失败后回读成功部分，显示已成功条数，无自动重试。
+- 记录航点前fresh状态核对地图/定位；后端record_waypoint在切拓扑上下文前核对运行地图，并在TF查询后保存前二次检查。未知/不匹配拒绝，匹配仍可保存。Python源码未重启加载。
+- mock增加demo_lab、demo_hall独立内存CRUD、位置控制和复位，全部写入只影响模拟内存。
+- Chrome：延迟lab响应后切hall，最终只保留h0/h1且地图不匹配不能发目标；重复点击1次POST、按map_name隔离写入、切页重开回读、重复边0次POST、清空拒绝保留数据、取消删除0次DELETE、确认后删除通过。
+- Chrome：已有点处间距保护、成功记录p2/p3、顺序连边第二条业务拒绝保留第一条并显示已成功1条、删除p2关联边同步消失、错误定位地图记录0次POST。
+- Chrome：延迟写边期间切页再返回，地图选择保持锁定，完成后边正确回读；加载503禁用编辑、刷新恢复、自环禁用、零速度/反向重复0次POST。人为503产生预期console错误，不报告console零错误。
+- 前端定向ESLint/TypeScript和生产构建通过（45.13s，既有大bundle警告保留）；mock node检查通过；后端使用现有.venv和ROS环境，test_diagnostics/test_topology_runtime_state/test_ros_adapter_lifecycle/test_composite_runtime共61项通过。初次系统python缺pydantic，切回现有.venv后通过，未安装依赖或改系统环境。
+- 本机证据output/playwright/phase4-navigation-map-race.png、phase4-topology-refused-clear.png、phase4-partial-batch.png，最后一张已目视检查；同目录navigation-race/topology/waypoint/hidden-write/validation-check.js保留复现。确认框使CLI提前输出时，后续查询脚本最终PASS标记，未把提前输出当完成。
+- 阶段4上述软件交互验收通过。未修改用户真实地图、未发送实车运动命令、未重启真实服务；8000只读health仍healthy。main仍26ffe9a，未推送/合并。
+- 限制：浏览器用内存模拟，不能替代真实ROS/文件持久化/实车验收；后端地图检查不代表已建立所有并发操作的全局事务。下一阶段测量渲染与请求性能。
