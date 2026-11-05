@@ -581,3 +581,22 @@ class TopologyRuntimeStateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NavigationDiagnosticRuntimeTests(unittest.TestCase):
+    def test_actual_status_update_uses_runtime_state(self):
+        adapter = ROS2Adapter.__new__(ROS2Adapter)
+        adapter._record_diagnostic = lambda *_args, **_kwargs: None
+        cases = [
+            ("moving", "Topology navigation feedback updated.", "NAV_PROGRESS"),
+            ("succeeded", "Topology navigation finished: topology navigation finished", "NAV_SUCCEEDED"),
+            ("accepted", "Topology navigation goal accepted", "NAV_GOAL_ACCEPTED"),
+            ("failed", "Topology navigation feedback updated.", "OPERATION_FAILED"),
+            ("unknown_future_state", "Topology navigation feedback updated.", "OPERATION_FAILED"),
+            ("moving", "SAFETY_OBSTACLE_BLOCKED: wait", "SAFETY_OBSTACLE_BLOCKED"),
+        ]
+        for state, raw, code in cases:
+            with self.subTest(state=state, raw=raw):
+                adapter._set_navigation_status(state=state, message=raw, active=state == "moving")
+                self.assertEqual(adapter.navigation_status["diagnostic"]["code"], code)
+                self.assertEqual(adapter.navigation_status["original_message"], raw)

@@ -53,6 +53,19 @@ RULES = [
 
 def explain_notice(success, raw):
     raw = str(raw)
+    # The structured result is authoritative: broad failure prefixes such as
+    # "Waypoint " must not turn a successful operation into a rejection.
+    if success and "SAFETY_" not in raw:
+        success_rules = [
+            ("Waypoint ", "WAYPOINT_RECORDED", "航点已记录。", "节点位置及自动连边信息见原始详情。"),
+            ("Topology navigation goal accepted", "NAV_GOAL_ACCEPTED", "导航目标已接受。", "等待实际执行结果，尚不代表已到达。"),
+            ("Topology navigation feedback updated", "NAV_PROGRESS", "导航执行状态已更新。", "以当前任务状态、距离和安全状态判断运行情况。"),
+            ("Topology navigation finished", "NAV_SUCCEEDED", "导航任务已完成。", "核对实际停车位置与朝向。"),
+            ("Topology waypoint finished", "NAV_WAYPOINT_REACHED", "当前路点已完成，继续后续目标。", "多点任务尚未全部结束。"),
+        ]
+        for prefix, code, message, hint in success_rules:
+            if raw.startswith(prefix):
+                return {"code": code, "message": message, "hint": hint}
     for prefix, code, message, hint in RULES:
         if raw.startswith(prefix):
             return {"code": code, "message": message, "hint": hint}
@@ -67,7 +80,7 @@ def explain_notice(success, raw):
         ("Waypoint ", "WAYPOINT_REJECTED", "航点操作未完成。", "核对航点名称、距离及原始原因。"),
     ]
     for prefix, code, message, hint in extra_rules:
-        if raw.startswith(prefix):
+        if raw.startswith(prefix) and not success:
             return {"code": code, "message": message, "hint": hint}
     for code in FAULTS:
         if code in raw:

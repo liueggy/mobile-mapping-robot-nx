@@ -450,7 +450,18 @@ class ROS2Adapter:
         status.update(updates)
         raw_message = updates.get("message")
         if raw_message:
-            explanation = explain_notice(False, str(raw_message))
+            # Runtime feedback has no boolean result. Treat only known normal
+            # states as non-failures; faults/unknown states stay conservative.
+            normal_states = {
+                "idle", "launch_started", "sent", "accepted", "moving",
+                "aligning_next_segment", "fine_adjusting_position", "fine_adjusting_yaw",
+                "coarse_adjusting_position", "coarse_adjusting_yaw",
+                "node_reached_coarse", "node_reached_precise", "node_reached_final_relaxed",
+                "switching_to_next_waypoint", "map_switch_stopped", "succeeded",
+                "paused", "stopped",
+            }
+            normal = status.get("state") in normal_states and "SAFETY_" not in str(raw_message)
+            explanation = explain_notice(normal, str(raw_message))
             status["original_message"] = str(raw_message)
             status["message"] = explanation["message"]
             status["diagnostic"] = explanation
