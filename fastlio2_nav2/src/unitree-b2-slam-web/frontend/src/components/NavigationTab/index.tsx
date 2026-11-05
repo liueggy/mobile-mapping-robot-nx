@@ -1,4 +1,5 @@
 import DiagnosticDetails from '../DiagnosticDetails';
+import { navigationBlockReason } from '../../utils/navigationWorkflow';
 import { navigationSummary } from '../../utils/runtimeStatus';
 import { DEFAULT_ROBOT_PROFILE, ROBOT_PROFILES, profileLabel, stateLabel, evidenceLabel } from '../../utils/diagnostics';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -420,12 +421,26 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       return;
     }
     if (!canSendGoals) {
-      setError('请先启动拓扑导航，并完成重定位锁定，再发送目标');
+      setError(goalBlockReason || '当前条件不允许发送目标');
       return;
     }
     setLoading(true);
     setError(null);
     try {
+      const freshResponse = await statusAPI.getStatus();
+      const fresh = freshResponse.data;
+      applyBackendStatus(fresh);
+      const reason = navigationBlockReason({
+        mapSelected: Boolean(selectedMap), nodesRunning: fresh.navigation_running === true,
+        localized: fresh.localization_locked === true,
+        outputEnabled: fresh.bridge_motion_enabled ?? null,
+        taskActive: fresh.navigation_status?.active === true,
+      });
+      if (reason) { setError(reason); return; }
+      if (fresh.active_navigation_map_name !== selectedMapName) {
+        setError('所选地图与当前运行地图不一致，请重新选择当前地图');
+        return;
+      }
       const response = await navigationAPI.single({ node_name: selectedTargetNode });
       setFeedback(response.data);
       await refreshBackendStatus();
@@ -436,7 +451,12 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
     }
   };
 
-  const canSendGoals = navigationStarted && relocalizationLocked;
+  const goalBlockReason = navigationBlockReason({
+    mapSelected: Boolean(selectedMap), nodesRunning: navigationStarted,
+    localized: relocalizationLocked, outputEnabled: bridgeMotionEnabled,
+    taskActive: navigationStatus?.active === true,
+  });
+  const canSendGoals = goalBlockReason === null;
 
   const handleSelectTargetNode = (nodeName: string) => {
     if (!canSelectTargetNode) {
@@ -448,6 +468,21 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
 
   return (
     <Box>
+      <Card variant="outlined" sx={{ mb: 2 }}>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ mb: 1 }}>导航准备</Typography>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+            <Chip label={`1 地图：${selectedMap ? selectedMap.name : '未选择'}`} color={selectedMap ? 'success' : 'default'} variant="outlined" />
+            <Chip label={`2 节点：${navigationStarted ? '运行中' : '未启动'}`} color={navigationStarted ? 'success' : 'default'} variant="outlined" />
+            <Chip label={`3 定位：${relocalizationLocked ? '已锁定' : '待重定位'}`} color={relocalizationLocked ? 'success' : 'default'} variant="outlined" />
+            <Chip label={`4 输出：${bridgeMotionEnabled === null ? '未知' : bridgeMotionEnabled ? '已恢复' : '已停止'}`} color={bridgeMotionEnabled === true ? 'success' : 'warning'} variant="outlined" />
+            <Chip label={`5 任务：${navigationStatus?.active ? '执行中' : '无活动任务'}`} color={navigationStatus?.active ? 'info' : 'default'} variant="outlined" />
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            {goalBlockReason || '软件前置条件已满足；核对位置、朝向和通道后再发送目标。'}
+          </Typography>
+        </CardContent>
+      </Card>
       <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
         <Typography
           variant="h5"
@@ -860,7 +895,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
                   发送到目标节点
                 </Button>
                 <Typography variant="caption" color="text.secondary">
-                  本按钮仅用于调试单点导航；正式任务序列由上层业务层调用后端接口。
+                  {goalBlockReason || '首次选择较近目标，确认路线可通行并准备停车。'}
                 </Typography>
               </Stack>
             </CardContent>
