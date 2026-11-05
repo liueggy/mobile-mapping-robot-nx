@@ -32,6 +32,8 @@ FRAME_ZERO = bytes.fromhex("7b 00 00 00 00 00 00 00 00 7b 7d")
 # Mode 0x10 means relinquish UART3 control to Bluetooth or another controller.
 FRAME_RELEASE = bytes.fromhex("7b 10 00 00 00 00 00 00 00 6b 7d")
 FAULT_MASK = 0x02 | 0x04 | 0x08 | 0x40 | 0x80
+# Command freshness stops motion first; this longer deadline releases ownership.
+MANUAL_SESSION_TIMEOUT_SEC = 1.5
 
 
 def encode_command(vx: float, wz: float) -> bytes:
@@ -117,6 +119,8 @@ class C50CBridge(Node):
             SetBool, "/c50c/set_manual_control", self.set_manual_control)
         self.manual_subscription = self.create_subscription(
             String, "/c50c/manual_cmd_vel", self.on_manual_command, 1)
+        self.navigation_release_subscription = self.create_subscription(
+            String, "/c50c/release_navigation", self.on_navigation_release, 10)
         self.telemetry_pub = self.create_publisher(String, "/c50c/telemetry", 1)
         self.ser = None
         self.rx = bytearray()
@@ -167,6 +171,25 @@ class C50CBridge(Node):
         if self.manual_active:
             return  # Navigation and manual control never share an actuator input.
         self.accept_epoch_command(msg)
+
+    def on_navigation_release(self, msg):
+        # This callback shares the default mutually-exclusive group with claims
+        # and the serial timer. Validate and release in that same serialized turn.
+        try:
+            data = json.loads(msg.data)
+            if (not isinstance(data, dict)
+                    or set(data) != {"instance", "generation"}
+                    or type(data["instance"]) is not str
+                    or type(data["generation"]) is not int
+                    or data["generation"] < 0
+                    or data["instance"] != self.motion_instance
+                    or data["generation"] != self.motion_generation):
+                return
+        except (TypeError, ValueError):
+            return
+        if self.manual_active:
+            return  # A late navigation result must never stop a manual owner.
+        self.release_uart()
 
     def accept_epoch_command(self, msg):
         try:
@@ -467,7 +490,8 @@ class C50CBridge(Node):
     def step(self):
         now = time.monotonic()
         if (self.manual_active and self.manual_last_cmd_at is not None
-                and now - self.manual_last_cmd_at > (0.35 if self.motion_enabled else 2.5)):
+                and now - self.manual_last_cmd_at > (
+                    MANUAL_SESSION_TIMEOUT_SEC if self.motion_enabled else 2.5)):
             self.release_uart()  # Independent of the network gateway process.
         self.open_serial(now)
         if self.ser is None:

@@ -4,6 +4,9 @@ import asyncio
 import importlib.util
 import json
 import math
+import re
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
@@ -57,11 +60,22 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.session.command(self.cmd())
 
-    def test_expired_deadman_cannot_be_revived_with_fresh_lease(self):
-        self.now += .251
+    def test_expired_session_cannot_be_revived_with_fresh_lease(self):
+        self.now += gateway.SESSION_TIMEOUT_SEC + .001
         self.lease = self.session.issue_lease()
         with self.assertRaises(ValueError):
             self.session.command(self.cmd())
+
+    def test_short_pause_stops_but_fresh_lease_can_resume(self):
+        self.session.command(self.cmd())
+        self.now += .35
+        self.assertTrue(self.session.needs_stop())
+        self.assertFalse(self.session.expired())
+        with self.assertRaises(gateway.StaleCommand):
+            self.session.command(self.cmd(seq=2))
+        self.lease = self.session.issue_lease()
+        self.assertEqual(self.session.command(self.cmd(seq=2))["vx"], .15)
+        self.assertFalse(self.session.needs_stop())
 
     def test_unknown_lease_rejected(self):
         with self.assertRaises(ValueError):
@@ -187,7 +201,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         return ws
 
     async def next_type(self, ws, kind):
-        for _ in range(12):
+        for _ in range(24):
             msg = await asyncio.wait_for(ws.receive(), 1)
             if msg.type != WSMsgType.TEXT:
                 return None
@@ -218,6 +232,26 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.next_type(two, "error"))
         self.assertEqual(self.bridge.toggles, [True])
 
+    async def test_released_idle_socket_can_be_replaced(self):
+        one = await self.connect()
+        await self.claim(one)
+        await one.send_json({"type": "release"})
+        self.assertTrue((await self.next_type(one, "released"))["confirmed"])
+        two = await self.connect()
+        await self.claim(two)
+        await asyncio.sleep(.025)
+        self.assertIsNotNone(self.gateway.session.epoch)
+        self.assertEqual(self.bridge.toggles, [True, False, True])
+
+    async def test_unconfirmed_release_still_blocks_replacement(self):
+        one = await self.connect()
+        await self.claim(one)
+        self.bridge.release_success = False
+        await one.send_json({"type": "release"})
+        self.assertFalse((await self.next_type(one, "released"))["confirmed"])
+        two = await self.connect()
+        self.assertEqual((await self.next_type(two, "error"))["message"], "已有设备连接")
+
     async def test_claim_command_release_and_no_replay(self):
         ws = await self.connect()
         claimed = await self.claim(ws)
@@ -247,6 +281,33 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bridge.toggles[-1])
         self.assertIsNone(self.gateway.session.epoch)
 
+    async def test_short_network_gap_zeroes_without_release_then_accepts_fresh_input(self):
+        ws = await self.connect()
+        claimed = await self.claim(ws)
+        await ws.send_json({"type": "cmd", "seq": 1, "vx": 100, "wz": 0, "lease": claimed["lease"]})
+        await asyncio.sleep(.4)
+        self.assertEqual(self.bridge.frames[-1]["vx"], 0)
+        self.assertEqual(self.bridge.toggles, [True])
+        # A queued expired packet is discarded; it cannot tear down the socket.
+        await ws.send_json({"type": "cmd", "seq": 2, "vx": 100, "wz": 0, "lease": claimed["lease"]})
+        await asyncio.sleep(.025)
+        self.assertEqual(self.bridge.toggles, [True])
+        latest = None
+        while True:
+            try:
+                msg = await asyncio.wait_for(ws.receive(), .025)
+            except asyncio.TimeoutError:
+                break
+            if msg.type == WSMsgType.TEXT:
+                data = json.loads(msg.data)
+                if data["type"] == "telemetry":
+                    latest = data
+        self.assertIsNotNone(latest)
+        await ws.send_json({"type": "cmd", "seq": 3, "vx": 100, "wz": 0, "lease": latest["lease"]})
+        await asyncio.sleep(.025)
+        self.assertEqual(self.bridge.frames[-1]["vx"], .1)
+        self.assertEqual(self.bridge.toggles, [True])
+
     async def test_epoch_disable_releases_without_reenable(self):
         ws = await self.connect()
         await self.claim(ws)
@@ -265,7 +326,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
     async def test_bad_command_stops_existing_session(self):
         ws = await self.connect()
         await self.claim(ws)
-        await ws.send_json({"type": "cmd", "seq": 1, "vx": 0, "wz": 0, "lease": "expired"})
+        await ws.send_json({"type": "cmd", "seq": 1, "vx": 0, "wz": 0, "lease": 123})
         await self.next_type(ws, "error")
         self.assertFalse(self.bridge.toggles[-1])
 
@@ -280,6 +341,35 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/")).status, 200)
         self.assertEqual((await self.client.get("/health")).status, 200)
         self.assertEqual(self.bridge.toggles, [])
+
+
+
+@unittest.skipUnless(shutil.which("node"), "node required for actual browser input regression")
+class BrowserInputTests(unittest.TestCase):
+    def test_short_lease_gap_preserves_hold_but_does_not_send_stale_input(self):
+        page = MODULE.parents[1] / "web/index.html"
+        source = page.read_text()
+        script = re.search(r"<script>(.*?)</script>", source, re.S).group(1)
+        syntax = subprocess.run(["node", "--check"], input=script, text=True, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        functions = "\n".join(next(line for line in source.splitlines()
+                                    if line.startswith("function " + name + "("))
+                              for name in ("canDrive", "clearGesture", "tickSend"))
+        harness = """
+var clock=100,connected=true,paused=false,claimed=true,ready=true,enabled=true,mode='nx',latestLease='x',latestLeaseAt=0,owner=3,ownerAt=0,statusByte=33,jx=0,jy=-1,keys={},heldPointer=7,stickOn=false,blePending=null,maxV=150,maxW=400,MAXV=500,MAXW=800,metricTarget={},sent=[];
+function now(){return clock};function feedbackFresh(){return true};function clamp(x,a,b){return Math.max(a,Math.min(b,x))};function sendCommand(v,w){sent.push([v,w])};function $(x){return {style:{}}};var document={hidden:false,querySelectorAll:function(){return []}};
+"""
+        scenario = """
+tickSend();clock=251;tickSend();
+if(sent.length!==1||heldPointer!==7)throw Error('short jitter lost hold or sent stale input');
+latestLeaseAt=260;clock=260;tickSend();
+if(sent.length!==2||sent[1][0]!==150)throw Error('fresh held input did not resume');
+document.hidden=true;tickSend();
+if(heldPointer!==null||jy!==0)throw Error('background page retained movement');
+"""
+        result = subprocess.run(["node"], input=harness+functions+scenario,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

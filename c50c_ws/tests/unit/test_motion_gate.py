@@ -245,11 +245,106 @@ class ManualControlTest(unittest.TestCase):
         self.manual(b,False);b.on_manual_command(self.packet(b))
         self.assertIsNone(b.last_cmd_at)
 
-    def test_manual_watchdog_releases_without_gateway(self):
+    def test_short_manual_gap_stops_without_releasing_session(self):
         b=make_bridge();self.manual(b,True)
-        b.manual_last_cmd_at=time.monotonic()-0.36;b.step()
+        b.on_manual_command(self.packet(b))
+        generation=b.motion_generation
+        b.manual_last_cmd_at=b.last_cmd_at=time.monotonic()-0.36
+        b.step()
+        self.assertTrue(b.manual_active);self.assertTrue(b.uart_requested)
+        self.assertTrue(b.motion_enabled)
+        self.assertEqual(b.motion_generation,generation)
+        self.assertEqual(b.ser.frames[-1],N["FRAME_ZERO"])
+        self.assertIsNone(b.last_cmd_at)
+        # Fresh zero heartbeats never replay the expired movement.
+        b.step();self.assertEqual(b.ser.frames[-1],N["FRAME_ZERO"])
+
+    def test_manual_watchdog_releases_without_gateway(self):
+        b=make_bridge();self.manual(b,True);old=self.packet(b)
+        generation=b.motion_generation
+        b.manual_last_cmd_at=time.monotonic()-1.51;b.step()
         self.assertFalse(b.manual_active);self.assertFalse(b.uart_requested)
+        self.assertFalse(b.motion_enabled)
+        self.assertGreater(b.motion_generation,generation)
         self.assertEqual(b.ser.frames[-1],N["FRAME_RELEASE"])
+        self.manual(b,True);b.on_manual_command(old);b.step()
+        self.assertEqual(b.ser.frames[-1],N["FRAME_ZERO"])
+
+    def test_stale_feedback_still_inhibits_before_session_deadline(self):
+        b=make_bridge();self.manual(b,True);old=self.packet(b)
+        b.on_manual_command(old)
+        generation=b.motion_generation
+        b.owner_at=b.telemetry_at=time.monotonic()-0.51
+        b.step()
+        self.assertFalse(b.motion_enabled)
+        self.assertFalse(b.ready)
+        self.assertGreater(b.motion_generation,generation)
+        self.assertEqual(b.ser.frames[-1],N["FRAME_ZERO"])
+
+    def test_initial_acquisition_keeps_original_handshake_window(self):
+        b=make_bridge();b.owner=0;b.ready=False
+        self.assertFalse(self.manual(b,True).success)
+        b.manual_last_cmd_at=time.monotonic()-1.6;b.step()
+        self.assertTrue(b.manual_active);self.assertTrue(b.uart_requested)
+        self.assertEqual(b.ser.frames[-1],N["FRAME_ZERO"])
+        b.manual_last_cmd_at=time.monotonic()-2.51;b.step()
+        self.assertFalse(b.manual_active);self.assertFalse(b.uart_requested)
+
+    def navigation_release_packet(self, b, **updates):
+        data=dict(instance=b.motion_instance,generation=b.motion_generation)
+        data.update(updates)
+        return SimpleNamespace(data=json.dumps(data))
+
+    def test_navigation_release_current_epoch_stops_and_relinquishes(self):
+        b=make_bridge();toggle(b,True)
+        packet=self.navigation_release_packet(b)
+        generation=b.motion_generation
+        b.on_navigation_release(packet)
+        self.assertFalse(b.motion_enabled);self.assertFalse(b.uart_requested)
+        self.assertGreater(b.motion_generation,generation)
+        self.assertEqual(b.ser.frames[-2:],[N["FRAME_ZERO"],N["FRAME_RELEASE"]])
+        count=len(b.ser.frames)
+        b.on_navigation_release(packet);b.step()
+        self.assertEqual(len(b.ser.frames),count)
+
+    def test_navigation_release_old_goal_cannot_release_new_navigation_epoch(self):
+        b=make_bridge();toggle(b,True)
+        old=self.navigation_release_packet(b)
+        toggle(b,False);toggle(b,True)
+        generation=b.motion_generation;count=len(b.ser.frames)
+        b.on_navigation_release(old)
+        self.assertTrue(b.motion_enabled);self.assertTrue(b.uart_requested)
+        self.assertEqual(b.motion_generation,generation)
+        self.assertEqual(len(b.ser.frames),count)
+
+    def test_navigation_release_never_releases_manual_even_matching_epoch(self):
+        b=make_bridge();self.manual(b,True)
+        packet=self.navigation_release_packet(b)
+        generation=b.motion_generation;count=len(b.ser.frames)
+        b.on_navigation_release(packet)
+        self.assertTrue(b.manual_active);self.assertTrue(b.motion_enabled)
+        self.assertEqual(b.motion_generation,generation)
+        self.assertEqual(len(b.ser.frames),count)
+
+    def test_navigation_release_rejects_wrong_instance_and_malformed_payloads(self):
+        b=make_bridge();toggle(b,True)
+        generation=b.motion_generation;count=len(b.ser.frames)
+        bad=[self.navigation_release_packet(b,instance="b"*32),
+             self.navigation_release_packet(b,generation=True),
+             self.navigation_release_packet(b,generation=-1),
+             self.navigation_release_packet(b,extra=0),
+             SimpleNamespace(data="not json"),SimpleNamespace(data="[]")]
+        for packet in bad:
+            b.on_navigation_release(packet)
+            self.assertTrue(b.motion_enabled)
+            self.assertEqual(b.motion_generation,generation)
+            self.assertEqual(len(b.ser.frames),count)
+
+    def test_navigation_release_does_not_write_over_bluetooth_owner(self):
+        b=make_bridge();b.owner=4
+        b.on_navigation_release(self.navigation_release_packet(b))
+        b.step();self.assertEqual(b.ser.frames,[])
+        self.assertFalse(b.uart_requested)
 
     def test_bluetooth_cannot_be_taken_over_by_manual_claim(self):
         b=make_bridge();b.owner=4

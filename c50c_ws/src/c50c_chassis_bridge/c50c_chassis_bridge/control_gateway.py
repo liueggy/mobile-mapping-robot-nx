@@ -15,8 +15,14 @@ import threading
 import time
 
 LEASE_SEC = 0.25
+SESSION_TIMEOUT_SEC = 1.5
+WS_SEND_TIMEOUT_SEC = 0.5
 DEFAULT_ORIGINS = ("http://192.168.31.50:8765,http://localhost:8765,"
                    "https://liueggy.github.io")
+
+
+class StaleCommand(ValueError):
+    """A delayed command must stop motion without tearing down a live socket."""
 
 
 def parse_command(data, previous_seq):
@@ -51,6 +57,7 @@ class ControlSession:
         self.last_command = None
         self.seq = -1
         self.leases = {}
+        self.stop_sent = False
 
     def claim(self, epoch):
         if not valid_epoch(epoch) or not epoch["enabled"] or not epoch["ready"]:
@@ -59,6 +66,7 @@ class ControlSession:
         self.last_command = self.clock()
         self.seq = -1
         self.leases.clear()
+        self.stop_sent = False
 
     def issue_lease(self):
         now = self.clock()
@@ -72,11 +80,12 @@ class ControlSession:
         now = self.clock()
         issued = self.leases.get(data["lease"])
         if self.epoch is None or issued is None or now - issued >= LEASE_SEC:
-            raise ValueError("控制指令已过期")
+            raise StaleCommand("控制指令已过期")
         # An expired dead-man lease cannot be revived by late queued commands.
         if self.expired():
             raise ValueError("控制连接已超时")
         self.seq, self.last_command = seq, now
+        self.stop_sent = False
         return self.frame(vx, wz)
 
     def frame(self, vx, wz):
@@ -84,7 +93,12 @@ class ControlSession:
                 "vx": vx, "wz": wz}
 
     def expired(self):
-        return self.last_command is None or self.clock() - self.last_command >= LEASE_SEC
+        return self.last_command is None or self.clock() - self.last_command >= SESSION_TIMEOUT_SEC
+
+    def needs_stop(self):
+        return (self.last_command is not None
+                and self.clock() - self.last_command >= LEASE_SEC
+                and not self.stop_sent)
 
     def compatible(self, epoch, received):
         return (self.epoch is not None and valid_epoch(epoch)
@@ -269,10 +283,18 @@ class Gateway:
                     or not hmac.compare_digest(auth["token"].encode(), self.token.encode())):
                 await ws.close(code=1008, message=b"Authentication failed")
                 return ws
-            if self.owner is not None:
-                await ws.send_json({"type": "error", "message": "已有设备连接"})
-                return ws
-            self.owner = ws
+            previous = None
+            async with self.lock:
+                if self.owner is not None:
+                    # A released, confirmed idle socket must not reserve the controller.
+                    # Active or unconfirmed control remains exclusive.
+                    if self.session.epoch is not None or self.release_required:
+                        await ws.send_json({"type": "error", "message": "已有设备连接"})
+                        return ws
+                    previous = self.owner
+                self.owner = ws
+            if previous is not None and not previous.closed:
+                await previous.close(code=1000, message=b"Idle session replaced")
             await ws.send_json({"type": "hello"})
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -295,6 +317,11 @@ class Gateway:
                             self.bridge.publish(self.session.command(data))
                     else:
                         raise ValueError("操作无效")
+                except StaleCommand:
+                    # Discard late input, immediately stop, then wait for a fresh lease.
+                    if self.session.epoch is not None:
+                        self.bridge.publish(self.session.frame(0.0, 0.0))
+                        self.session.stop_sent = True
                 except (ValueError, RuntimeError, asyncio.TimeoutError):
                     await self.release(ws)
                     await ws.send_json({"type": "error", "message": "控制已停止，请重新申请"})
@@ -320,11 +347,14 @@ class Gateway:
                 now = time.monotonic()
                 if self.session.expired():
                     age = now - self.session.last_command if self.session.last_command is not None else None
-                    reason = ("COMMAND_TIMEOUT", f"有效指令中断{age:.3f}秒（上限{LEASE_SEC:.2f}秒）" if age is not None else "尚未收到有效指令")
+                    reason = ("COMMAND_TIMEOUT", f"有效指令中断{age:.3f}秒（上限{SESSION_TIMEOUT_SEC:.2f}秒）" if age is not None else "尚未收到有效指令")
                 elif not telemetry_fresh:
                     reason = ("TELEMETRY_STALE", f"底盘遥测过期或无效，接收间隔{now-at:.3f}秒")
                 elif not self.session.compatible(epoch, epoch_at):
                     reason = ("CONTROL_STATE_CHANGED", "底盘未就绪、输出被禁止或控制代次变化")
+            if reason is None and self.session.epoch is not None and self.session.needs_stop():
+                self.bridge.publish(self.session.frame(0.0, 0.0))
+                self.session.stop_sent = True
             if reason is not None:
                 import logging
                 logging.getLogger(__name__).warning("manual control released: %s %s", *reason)
@@ -332,7 +362,7 @@ class Gateway:
                 if not ws.closed:
                     try:
                         await asyncio.wait_for(ws.send_json({"type": "error", "code": reason[0],
-                            "message": reason[1] + "；已停车并释放控制，请确认原因后重新申请"}), 0.1)
+                            "message": reason[1] + "；已停车并释放控制，请确认原因后重新申请"}), WS_SEND_TIMEOUT_SEC)
                     except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                         await ws.close()
             telemetry.update(type="telemetry", fresh=telemetry_fresh)
@@ -340,7 +370,7 @@ class Gateway:
                 telemetry["lease"] = self.session.issue_lease()
             if not ws.closed:
                 try:
-                    await asyncio.wait_for(ws.send_json(telemetry), 0.1)
+                    await asyncio.wait_for(ws.send_json(telemetry), WS_SEND_TIMEOUT_SEC)
                 except (ConnectionError, RuntimeError, asyncio.TimeoutError):
                     await self.release(ws)
                     await ws.close()
