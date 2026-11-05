@@ -264,7 +264,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
   };
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ xs: 'stretch', md: 'center' }} sx={{ mb: 2 }}>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h5">复合拓扑</Typography>
@@ -283,7 +283,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '360px minmax(0, 1fr)' }, gap: 2 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '360px minmax(0, 1fr)' }, gap: 2, '& > *': { minWidth: 0 } }}>
         <Stack spacing={2}>
           <Paper variant="outlined" sx={{ p: 2 }}>
             <Stack spacing={1.5}>

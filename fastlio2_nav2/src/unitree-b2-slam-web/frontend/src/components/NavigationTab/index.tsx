@@ -490,11 +490,11 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
   };
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <Card variant="outlined" sx={{ mb: 2 }}>
         <CardContent>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>导航准备</Typography>
-          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ '& .MuiChip-root': { maxWidth: '100%', height: 'auto', minHeight: 32 }, '& .MuiChip-label': { whiteSpace: 'normal', py: 0.5, overflowWrap: 'anywhere' } }}>
             <Chip label={`1 地图：${selectedMap ? selectedMap.name : '未选择'}`} color={selectedMap ? 'success' : 'default'} variant="outlined" />
             <Chip label={`2 节点：${navigationStarted ? '运行中' : '未启动'}`} color={navigationStarted ? 'success' : 'default'} variant="outlined" />
             <Chip label={`3 定位：${relocalizationLocked ? '已锁定' : '待重定位'}`} color={relocalizationLocked ? 'success' : 'default'} variant="outlined" />
@@ -506,16 +506,16 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           </Typography>
         </CardContent>
       </Card>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', md: 'center' }} spacing={2} sx={{ mb: 2 }}>
         <Typography
           variant="h5"
           sx={{ fontWeight: 600, letterSpacing: 0, borderBottom: '2px solid #2196f3', pb: 1 }}
         >
           拓扑导航与重定位
         </Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ '& .MuiButton-root': { minHeight: 44, flex: { xs: '1 1 120px', sm: '0 0 auto' } } }}>
           <Tooltip title="刷新地图">
-            <IconButton onClick={loadMaps} disabled={loading}>
+            <IconButton aria-label="刷新地图" onClick={loadMaps} disabled={loading} sx={{ width: 44, height: 44 }}>
               {pending.includes('maps') ? <CircularProgress size={20} /> : <RefreshIcon />}
             </IconButton>
           </Tooltip>
@@ -689,7 +689,8 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', lg: '320px minmax(0, 1fr) 320px' },
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '260px minmax(0, 1fr) 300px' },
+          '& > *': { minWidth: 0 },
           gap: 2,
         }}
       >
@@ -723,7 +724,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
           )}
         </Stack>
 
-        <Box sx={{ minHeight: 660, backgroundColor: '#101418', overflow: 'hidden', position: 'relative' }}>
+        <Box sx={{ height: { xs: 380, sm: 500, lg: 660 }, minWidth: 0, backgroundColor: '#101418', overflow: 'hidden', position: 'relative' }}>
           <PointCloud3DView
             ref={viewerRef}
             odometry={navigationVisualSessionId !== null ? liveView.odometry : null}
@@ -809,7 +810,7 @@ export default function NavigationTab({ active = true }: NavigationTabProps) {
                 <Box
                   sx={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
+                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                     gap: 1,
                   }}
                 >

@@ -163,7 +163,7 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
     : '--';
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ xs: 'stretch', md: 'center' }} sx={{ mb: 2 }}>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h5">诊断</Typography>
@@ -172,7 +172,7 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
           <Chip
             color={localizerPoseAvailable ? 'success' : 'warning'}
             icon={localizerPoseAvailable ? <CheckCircle /> : <WarningAmber />}

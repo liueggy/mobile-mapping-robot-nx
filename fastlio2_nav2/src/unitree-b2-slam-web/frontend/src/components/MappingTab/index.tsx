@@ -257,15 +257,15 @@ export default function MappingTab({ active = true }: MappingTabProps) {
   };
 
   return (
-    <Box>
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ xs: 'stretch', sm: 'center' }} justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography
           variant="h5"
           sx={{ fontWeight: 600, letterSpacing: 0, borderBottom: '2px solid #2196f3', pb: 1 }}
         >
           地图管理
         </Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
           <Tooltip title="刷新地图">
             <IconButton onClick={loadMaps} disabled={loading}>
               {loading ? <CircularProgress size={20} /> : <RefreshIcon />}
@@ -296,7 +296,8 @@ export default function MappingTab({ active = true }: MappingTabProps) {
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', lg: '360px minmax(0, 1fr)' },
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: '360px minmax(0, 1fr)' },
+          '& > *': { minWidth: 0 },
           gap: 2,
           alignItems: 'stretch',
         }}
@@ -516,7 +517,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               {mappingDetails.save_message}
             </Alert>
           )}
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
             <Button variant="outlined" onClick={() => setDrawerOpen(false)} fullWidth>
               关闭
             </Button>

@@ -347,7 +347,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
   };
 
   return (
-    <Box>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ xs: 'stretch', md: 'center' }} sx={{ mb: 2 }}>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h5">拓扑编辑</Typography>
@@ -356,7 +356,7 @@ const TopologyAndTaskTab: React.FC<TopologyAndTaskTabProps> = ({ active = true }
           </Typography>
         </Box>
 
-        <FormControl size="small" sx={{ minWidth: 260 }}>
+        <FormControl size="small" sx={{ minWidth: { xs: 0, md: 260 }, width: { xs: '100%', md: 'auto' } }}>
           <InputLabel>地图</InputLabel>
           <Select
             label="地图"
