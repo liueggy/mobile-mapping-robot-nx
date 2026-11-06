@@ -76,6 +76,20 @@ interface MappingTabProps {
 }
 
 export default function MappingTab({ active = true }: MappingTabProps) {
+  const pendingRef = useRef(false);
+  const stopPendingRef = useRef(false);
+  const previewGeneration = useRef(0);
+  const [writing, setWriting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const beginWrite = () => {
+    if (pendingRef.current || stopPendingRef.current) { return false; }
+    pendingRef.current = true;
+    setWriting(true);
+    previewGeneration.current += 1;
+    setPreviewLoading(false);
+    return true;
+  };
+  const endWrite = () => { pendingRef.current = false; setWriting(false); };
   const viewerRef = useRef<PointCloud3DViewHandle | null>(null);
   const [maps, setMaps] = useState<MapInfo[]>([]);
   const [config, setConfig] = useState<MapCatalogConfig | null>(null);
@@ -154,43 +168,52 @@ export default function MappingTab({ active = true }: MappingTabProps) {
     return () => window.clearTimeout(timer);
   }, [previewCloud]);
 
+  useEffect(() => () => { previewGeneration.current += 1; }, [active]);
+
   const handlePreview = async (map: MapInfo) => {
+    if (pendingRef.current || stopPendingRef.current) { return; }
+    const generation = ++previewGeneration.current;
+    setPreviewCloud(null);
     setSelectedMapName(map.name);
     setPreviewLoading(true);
     setError(null);
     try {
       const response = await mapsAPI.preview(map.name, 50000);
-      setPreviewCloud(response.data);
+      if (generation === previewGeneration.current) { setPreviewCloud(response.data); }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '地图预览加载失败');
-      setPreviewCloud(null);
+      if (generation === previewGeneration.current) {
+        setError(err instanceof Error ? err.message : '地图预览加载失败');
+        setPreviewCloud(null);
+      }
     } finally {
-      setPreviewLoading(false);
+      if (generation === previewGeneration.current) { setPreviewLoading(false); }
     }
   };
 
   const handleSelectForNavigation = async (map: MapInfo) => {
-    setLoading(true);
+    if (!beginWrite()) { return; }
     setError(null);
     try {
       const response = await mapsAPI.select(map.name);
       setFeedback(response.data);
+      if (response.data.feedback !== 1) { return; }
       setSelectedMapName(map.name);
     } catch (err) {
       setError(err instanceof Error ? err.message : '地图选择失败');
     } finally {
-      setLoading(false);
+      endWrite();
     }
   };
 
   const handleDelete = async (map: MapInfo) => {
     const folderText = map.dir ? `\n目录：${map.dir}` : '';
     if (!window.confirm(`删除地图 ${map.name} 的整个文件夹？${folderText}`)) { return; }
-    setLoading(true);
+    if (!beginWrite()) { return; }
     setError(null);
     try {
       const response = await mapsAPI.delete(map.name);
       setFeedback(response.data);
+      if (response.data.feedback !== 1) { return; }
       clearCachedPreview(map.name);
       if (selectedMapName === map.name) {
         setSelectedMapName('');
@@ -200,7 +223,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '地图删除失败');
     } finally {
-      setLoading(false);
+      endWrite();
     }
   };
 
@@ -213,9 +236,8 @@ export default function MappingTab({ active = true }: MappingTabProps) {
   };
 
   const handleStartMapping = async () => {
-    setLoading(true);
+    if (!beginWrite()) { return; }
     setError(null);
-    liveView.reset();
     try {
       const response = await mappingAPI.start({
         pcdmap_index: [],
@@ -230,29 +252,34 @@ export default function MappingTab({ active = true }: MappingTabProps) {
         pgo_config_file: `pgo_${robotProfile}.yaml`,
       });
       setFeedback(response.data);
+      if (response.data.feedback !== 1) { return; }
+      liveView.reset();
       setDrawerOpen(false);
       await loadMappingStatus();
       await loadMaps();
     } catch (err) {
       setError(err instanceof Error ? err.message : '建图启动失败');
     } finally {
-      setLoading(false);
+      endWrite();
     }
   };
 
   const handleStopMapping = async () => {
-    setLoading(true);
+    if (stopPendingRef.current) { return; }
+    stopPendingRef.current = true;
+    setStopping(true);
     setError(null);
     try {
       const response = await mappingAPI.stop();
       setFeedback(response.data);
-      clearAllCachedPreviews();
+      if (response.data.feedback === 1) { clearAllCachedPreviews(); }
       await loadMappingStatus();
       await loadMaps();
     } catch (err) {
       setError(err instanceof Error ? err.message : '建图停止失败');
     } finally {
-      setLoading(false);
+      stopPendingRef.current = false;
+      setStopping(false);
     }
   };
 
@@ -267,14 +294,14 @@ export default function MappingTab({ active = true }: MappingTabProps) {
         </Typography>
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
           <Tooltip title="刷新地图">
-            <IconButton onClick={loadMaps} disabled={loading}>
+            <IconButton onClick={loadMaps} disabled={loading || writing || stopping}>
               {loading ? <CircularProgress size={20} /> : <RefreshIcon />}
             </IconButton>
           </Tooltip>
-          <Button variant="outlined" startIcon={<StopIcon />} onClick={handleStopMapping} disabled={loading}>
+          <Button variant="outlined" startIcon={<StopIcon />} onClick={handleStopMapping} disabled={stopping}>
             停止建图
           </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate} disabled={loading}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate} disabled={loading || writing || stopping}>
             新建地图
           </Button>
         </Stack>
@@ -318,7 +345,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               variant={map.name === selectedMapName ? 'elevation' : 'outlined'}
               sx={{ borderColor: map.name === selectedMapName ? 'primary.main' : undefined }}
             >
-              <CardActionArea onClick={() => handlePreview(map)}>
+              <CardActionArea disabled={writing || stopping} onClick={() => handlePreview(map)}>
                 <CardContent>
                   <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
                     <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
@@ -340,13 +367,13 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               </CardActionArea>
               <Divider />
               <Stack direction="row" spacing={1} sx={{ p: 1 }}>
-                <Button size="small" startIcon={<VisibilityIcon />} onClick={() => handlePreview(map)} fullWidth>
+                <Button size="small" startIcon={<VisibilityIcon />} onClick={() => handlePreview(map)} disabled={writing || stopping} fullWidth>
                   预览
                 </Button>
-                <Button size="small" variant="outlined" onClick={() => handleSelectForNavigation(map)} fullWidth>
+                <Button size="small" variant="outlined" onClick={() => handleSelectForNavigation(map)} disabled={writing || stopping} fullWidth>
                   用于导航
                 </Button>
-                <IconButton size="small" color="error" onClick={() => handleDelete(map)}>
+                <IconButton size="small" color="error" onClick={() => handleDelete(map)} disabled={writing || stopping}>
                   <DeleteIcon fontSize="small" />
                 </IconButton>
               </Stack>
@@ -459,7 +486,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
       <Drawer
         anchor="right"
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => { if (!pendingRef.current) { setDrawerOpen(false); } }}
         PaperProps={{ sx: { width: { xs: '100%', sm: 420 }, p: 2 } }}
       >
         <Stack spacing={2}>
@@ -526,7 +553,7 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               variant="contained"
               startIcon={loading ? <CircularProgress size={16} /> : <PlayArrowIcon />}
               onClick={handleStartMapping}
-              disabled={loading || !mapName.trim()}
+              disabled={loading || writing || stopping || !mapName.trim()}
               fullWidth
             >
               开始建图
