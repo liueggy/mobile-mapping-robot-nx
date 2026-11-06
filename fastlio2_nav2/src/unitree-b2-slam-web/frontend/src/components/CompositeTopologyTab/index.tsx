@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -29,10 +29,10 @@ import type {
   CompositeTopology,
   CompositeTopologySummary,
   MapInfo,
-  SystemStatus,
   TopologyMap,
   VizCloud,
 } from '../../types';
+import { useSystemStatus } from '../../contexts/SystemStatusContext';
 import { useLiveRosView } from '../../hooks/useLiveRosView';
 import PointCloud3DView, { type PointCloudLayer } from '../VisualizationTab/PointCloud3DView';
 
@@ -80,7 +80,13 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
   const [map1Cloud, setMap1Cloud] = useState<VizCloud | null>(null);
   const [map2Cloud, setMap2Cloud] = useState<VizCloud | null>(null);
   const [targetNode, setTargetNode] = useState('');
-  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const { systemStatus: status, error: statusError, refetch: refreshStatus } = useSystemStatus();
+  const writePending = useRef(false);
+  const stopPending = useRef(false);
+  const stopGeneration = useRef(0);
+  const [stopping, setStopping] = useState(false);
+  const previewGeneration = useRef(0);
+  const [loadedName, setLoadedName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -128,39 +134,31 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
   }, [active, loadCatalogs]);
 
   useEffect(() => {
-    if (!active) { return; }
     let cancelled = false;
-    const refresh = async () => {
-      try {
-        const response = await statusAPI.getStatus();
-        if (!cancelled) { setStatus(response.data); }
-      } catch {
-        // 保留最近一次成功状态，避免临时 API 失败清空跨图实时历史。
-      }
-    };
-    refresh();
-    const interval = window.setInterval(refresh, 1000);
-    return () => { cancelled = true; window.clearInterval(interval); };
-  }, [active]);
-
-  useEffect(() => {
-    if (!map1Name) { setMap1Topology(null); setMap1Anchor(''); return; }
-    topologyAPI.getMap(map1Name).then((response) => {
-      setMap1Topology(response.data);
-      setMap1Anchor((current) => response.data.nodes.some((node) => node.name === current) ? current : '');
-    }).catch((err) => setError(getErrorMessage(err)));
+    setMap1Topology(null); setMap1Anchor('');
+    if (map1Name) {
+      topologyAPI.getMap(map1Name).then((response) => {
+        if (!cancelled) { setMap1Topology(response.data); }
+      }).catch((err) => { if (!cancelled) { setError(getErrorMessage(err)); } });
+    }
+    return () => { cancelled = true; };
   }, [map1Name]);
 
   useEffect(() => {
-    if (!map2Name) { setMap2Topology(null); setMap2Anchor(''); return; }
-    topologyAPI.getMap(map2Name).then((response) => {
-      setMap2Topology(response.data);
-      setMap2Anchor((current) => response.data.nodes.some((node) => node.name === current) ? current : '');
-    }).catch((err) => setError(getErrorMessage(err)));
+    let cancelled = false;
+    setMap2Topology(null); setMap2Anchor('');
+    if (map2Name) {
+      topologyAPI.getMap(map2Name).then((response) => {
+        if (!cancelled) { setMap2Topology(response.data); }
+      }).catch((err) => { if (!cancelled) { setError(getErrorMessage(err)); } });
+    }
+    return () => { cancelled = true; };
   }, [map2Name]);
 
   const loadComposite = useCallback(async (name: string) => {
-    if (!name) { setComposite(null); setMap1Cloud(null); setMap2Cloud(null); return; }
+    const generation = ++previewGeneration.current;
+    setLoadedName(''); setTargetNode(''); setComposite(null); setMap1Cloud(null); setMap2Cloud(null);
+    if (!name) { setLoading(false); return; }
     setLoading(true);
     setError('');
     try {
@@ -170,17 +168,20 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
         mapsAPI.preview(loaded.maps[0].map_name, 120000),
         mapsAPI.preview(loaded.maps[1].map_name, 120000),
       ]);
+      if (generation !== previewGeneration.current) { return; }
+      setLoadedName(name);
       setComposite(loaded);
       setMap1Cloud(transformCloud(firstPreview.data, loaded.maps[0].transform_to_reference));
       setMap2Cloud(transformCloud(secondPreview.data, loaded.maps[1].transform_to_reference));
       setTargetNode((current) => loaded.nodes.some((node) => node.name === current) ? current : '');
     } catch (err) {
+      if (generation !== previewGeneration.current) { return; }
       setComposite(null);
       setMap1Cloud(null);
       setMap2Cloud(null);
       setError(getErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (generation === previewGeneration.current) { setLoading(false); }
     }
   }, []);
 
@@ -198,10 +199,12 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
   }, [map1Cloud, map2Cloud]);
 
   const handleCreate = async () => {
-    if (!compositeName.trim() || !map1Name || !map2Name || !map1Anchor || !map2Anchor) {
+    if (!compositeName.trim() || !map1Name || !map2Name || map1Name === map2Name || !map1Topology?.nodes.some((node) => node.name === map1Anchor) || !map2Topology?.nodes.some((node) => node.name === map2Anchor)) {
       setError('请完整选择两张地图、两个共同点并填写复合拓扑名称。');
       return;
     }
+    if (writePending.current) { return; }
+    writePending.current = true;
     setLoading(true); setError(''); setNotice('');
     try {
       const response = await compositeTopologyAPI.create({
@@ -211,55 +214,71 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
         map2_name: map2Name,
         map2_anchor_node: map2Anchor,
       });
+      if (response.data.feedback !== 1) { throw new Error(response.data.notice || '操作被拒绝'); }
       setNotice(response.data.notice);
       await loadCatalogs();
       setSelectedCompositeName(compositeName.trim());
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
+      writePending.current = false;
       setLoading(false);
     }
   };
 
   const handleDelete = async () => {
     if (!selectedCompositeName || !window.confirm(`删除复合拓扑 ${selectedCompositeName}？`)) { return; }
+    if (writePending.current) { return; }
+    writePending.current = true;
     setLoading(true); setError(''); setNotice('');
     try {
       const response = await compositeTopologyAPI.delete(selectedCompositeName);
+      if (response.data.feedback !== 1) { throw new Error(response.data.notice || '操作被拒绝'); }
       setNotice(response.data.notice);
       setSelectedCompositeName('');
       await loadCatalogs();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
+      writePending.current = false;
       setLoading(false);
     }
   };
 
   const handleNavigate = async () => {
-    if (!selectedCompositeName || !targetNode) { return; }
+    if (!selectedCompositeName || !targetNode || loadedName !== selectedCompositeName || statusError) { return; }
+    if (writePending.current) { return; }
+    writePending.current = true;
     setLoading(true); setError(''); setNotice('');
+    const generation = stopGeneration.current;
     try {
+      await statusAPI.getStatus();
+      if (generation !== stopGeneration.current || stopPending.current) { return; }
       const response = await compositeTopologyAPI.navigate(selectedCompositeName, { target_node: targetNode });
+      if (response.data.feedback !== 1) { throw new Error(response.data.notice || '操作被拒绝'); }
       setNotice(response.data.notice);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
+      writePending.current = false;
       setLoading(false);
     }
   };
 
   const handleBridgeMotion = async (enabled: boolean) => {
-    setLoading(true); setError(''); setNotice('');
+    if (enabled ? writePending.current : stopPending.current) { return; }
+    if (enabled) { writePending.current = true; setLoading(true); }
+    else { ++stopGeneration.current; stopPending.current = true; setStopping(true); }
+    setError(''); setNotice('');
     try {
       const response = enabled ? await bridgeAPI.run() : await bridgeAPI.stop();
+      if (response.data.feedback !== 1) { throw new Error(response.data.notice || '操作被拒绝'); }
       setNotice(response.data.notice);
-      const statusResponse = await statusAPI.getStatus();
-      setStatus(statusResponse.data);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
+      await refreshStatus();
+    } catch (err) { setError(getErrorMessage(err)); }
+    finally {
+      if (enabled) { writePending.current = false; setLoading(false); }
+      else { stopPending.current = false; setStopping(false); }
     }
   };
 
@@ -280,6 +299,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
       </Stack>
 
       {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {statusError && <Alert severity="warning" sx={{ mb: 2 }}>状态未更新，暂不可恢复速度或发送目标。</Alert>}
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
       {notice && <Alert severity="success" onClose={() => setNotice('')} sx={{ mb: 2 }}>{notice}</Alert>}
 
@@ -304,14 +324,14 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
               <FormControl size="small" disabled={!map2Topology}><InputLabel>地图 2 共同点</InputLabel><Select label="地图 2 共同点" value={map2Anchor} onChange={(event) => setMap2Anchor(event.target.value)}>
                 {(map2Topology?.nodes ?? []).map((node) => <MenuItem key={node.name} value={node.name}>{node.name}</MenuItem>)}
               </Select></FormControl>
-              <Button variant="contained" startIcon={<Save />} onClick={handleCreate} disabled={loading}>生成并保存</Button>
+              <Button variant="contained" startIcon={<Save />} onClick={handleCreate} disabled={loading || !map1Topology || !map2Topology}>生成并保存</Button>
             </Stack>
           </Paper>
 
           <Paper variant="outlined" sx={{ p: 2 }}>
             <Stack spacing={1.5}>
               <Typography variant="h6">已保存复合拓扑</Typography>
-              <FormControl size="small"><InputLabel>复合拓扑</InputLabel><Select label="复合拓扑" value={selectedCompositeName} onChange={(event) => setSelectedCompositeName(event.target.value)}>
+              <FormControl size="small" disabled={writePending.current}><InputLabel>复合拓扑</InputLabel><Select label="复合拓扑" value={selectedCompositeName} onChange={(event) => setSelectedCompositeName(event.target.value)}>
                 {summaries.map((item) => <MenuItem key={item.name} value={item.name}>{item.name}{item.stale ? ' · 已过期' : ''}</MenuItem>)}
               </Select></FormControl>
               {selectedSummary && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -329,7 +349,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
               <FormControl size="small" disabled={!composite}><InputLabel>目标节点</InputLabel><Select label="目标节点" value={targetNode} onChange={(event) => setTargetNode(event.target.value)}>
                 {(composite?.nodes ?? []).map((node) => <MenuItem key={node.name} value={node.name}>{node.name}</MenuItem>)}
               </Select></FormControl>
-              <Button variant="contained" startIcon={<PlayArrow />} onClick={handleNavigate} disabled={loading || !targetNode || selectedSummary?.stale === true}>发送复合目标</Button>
+              <Button variant="contained" startIcon={<PlayArrow />} onClick={handleNavigate} disabled={loading || stopping || Boolean(statusError) || loadedName !== selectedCompositeName || !targetNode || selectedSummary?.stale === true}>发送复合目标</Button>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                 <Button
                   fullWidth
@@ -337,7 +357,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
                   color="success"
                   startIcon={<PlayCircle />}
                   onClick={() => handleBridgeMotion(true)}
-                  disabled={loading || bridgeMotionEnabled !== false}
+                  disabled={loading || stopping || Boolean(statusError) || bridgeMotionEnabled !== false}
                 >
                   恢复速度
                 </Button>
@@ -347,7 +367,7 @@ export default function CompositeTopologyTab({ active = true }: CompositeTopolog
                   color="error"
                   startIcon={<StopCircle />}
                   onClick={() => handleBridgeMotion(false)}
-                  disabled={loading || bridgeMotionEnabled !== true}
+                  disabled={stopping}
                 >
                   停止速度
                 </Button>
