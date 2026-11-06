@@ -130,10 +130,12 @@ class MappingProcessManager:  # 管理 Web 触发的建图 ros2 launch 进程。
             pgid = self.getpgid(process.pid)  # 重新获取进程组 id。
             self.killpg(pgid, signal.SIGTERM)  # 再发 SIGTERM 强制结束。
             process.wait(timeout=3.0)  # 再等待短时间。
-        finally:  # 无论停止结果如何都清理管理器状态。
-            self._close_log_handle()  # 关闭父进程持有的日志句柄。
-            self._process = None  # 清空进程句柄。
-            self._state = None  # 清空运行状态。
+        finally:
+            # A failed wait must retain ownership so stop can be retried.
+            if process.poll() is not None:
+                self._close_log_handle()
+                self._process = None
+                self._state = None
         return MappingStopResult(True, state.pid, state.log_path)  # 返回停止结果。
 
     def current_state(self) -> Optional[MappingProcessState]:  # 查询当前建图进程状态。

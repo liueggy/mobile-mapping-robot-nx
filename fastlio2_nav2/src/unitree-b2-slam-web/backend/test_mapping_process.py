@@ -21,6 +21,37 @@ class FakeProcess:  # 用假进程替代真实 ros2 launch。
 
 
 class MappingProcessManagerTest(unittest.TestCase):  # 覆盖建图 launch 管理行为。
+
+    def test_stop_timeout_retains_owner_and_can_retry(self):
+        import subprocess
+
+        class StuckProcess(FakeProcess):
+            stuck = True
+            def wait(self, timeout=None):
+                if self.stuck:
+                    raise subprocess.TimeoutExpired("fake launch", timeout)
+                self.returncode = 0
+                return 0
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            process = StuckProcess()
+            manager = MappingProcessManager(
+                source_root=Path(tmp_dir), workspace_setup=Path("/ws/setup.bash"),
+                ros_setup=Path("/ros/setup.bash"), log_dir=Path(tmp_dir),
+                popen_factory=lambda *args, **kwargs: process,
+                getpgid=lambda pid: pid, killpg=lambda pgid, sig: None,
+            )
+            state = manager.start(MappingLaunchConfig())
+            with self.assertRaises(subprocess.TimeoutExpired):
+                manager.stop()
+            self.assertIs(manager.current_state(), state)
+            self.assertFalse(manager._log_handle.closed)
+            with self.assertRaises(RuntimeError):
+                manager.start(MappingLaunchConfig())
+            process.stuck = False
+            self.assertTrue(manager.stop().was_running)
+            self.assertIsNone(manager.current_state())
+
     def test_start_builds_mapping_launch_command_without_local_rviz(self):  # 开始建图要生成固定 launch 命令且不启动本机 RViz。
         created_commands = []  # 收集传给 Popen 的命令。
 

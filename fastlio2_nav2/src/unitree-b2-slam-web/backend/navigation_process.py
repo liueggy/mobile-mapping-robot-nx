@@ -147,10 +147,12 @@ class NavigationProcessManager:  # 管理 Web 触发的自定义拓扑导航 lau
             pgid = self.getpgid(process.pid)  # 重新获取进程组 id。
             self.killpg(pgid, signal.SIGTERM)  # 再发 SIGTERM。
             process.wait(timeout=3.0)  # 再等待短时间。
-        finally:  # 无论停止结果如何都清理状态。
-            self._close_log_handle()  # 关闭父进程日志句柄。
-            self._process = None  # 清空进程句柄。
-            self._state = None  # 清空运行状态。
+        finally:
+            # A failed wait must retain ownership so stop can be retried.
+            if process.poll() is not None:
+                self._close_log_handle()
+                self._process = None
+                self._state = None
         return NavigationStopResult(True, state.pid, state.log_path)  # 返回停止结果。
 
     def current_state(self) -> Optional[NavigationProcessState]:  # 查询当前导航 launch 状态。
