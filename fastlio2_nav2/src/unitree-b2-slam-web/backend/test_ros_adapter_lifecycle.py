@@ -66,6 +66,52 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
         adapter.feedback_history = []
         return adapter
 
+    def test_service_clients_do_not_share_action_callback_group(self):
+        import ast
+        tree = ast.parse(Path(ros_adapter.__file__).read_text())
+        clients = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                   and isinstance(n.func, ast.Attribute) and n.func.attr == 'create_client'
+                   and n.args and isinstance(n.args[0], ast.Name)
+                   and n.args[0].id in {'SetTopologyFile', 'Relocalize', 'IsValid', 'PreloadMap', 'SaveMaps'}]
+        self.assertEqual(len(clients), 5)
+        for client in clients:
+            group = next(k.value for k in client.keywords if k.arg == 'callback_group')
+            self.assertEqual(group.attr, '_service_callback_group')
+
+    def test_stop_reports_lingering_owned_nodes_without_claiming_success(self):
+        adapter = self._adapter_with_graph([])
+        adapter._release_navigation_epoch = lambda epoch: None
+        adapter._capture_navigation_epoch = lambda: None
+        adapter._archive_safety = lambda: None
+        adapter._publish_zero_cmd = lambda: None
+        adapter.current_goal_handle = None
+        result = SimpleNamespace(was_running=True, pid=1, log_path='test')
+        for manager in [adapter.mapping_manager, adapter.navigation_manager, adapter.relocalization_manager]:
+            manager.stop = lambda: result
+        adapter._wait_for_ros_nodes_absent = lambda names: ['/localizer/localizer_node']
+        statuses = []
+        adapter._set_navigation_status = lambda **kw: statuses.append(kw)
+        feedback = adapter.stop_all('seq')
+        self.assertEqual(feedback.feedback, FeedbackStatus.FAILURE)
+        self.assertIn('cleanup incomplete', original_notice(feedback))
+        self.assertEqual(statuses[-1]['state'], 'cleanup_pending')
+        # Managers no longer own launch parents, but repeated stop must still
+        # verify the previously recorded nodes rather than report false success.
+        stopped = SimpleNamespace(was_running=False, pid=None, log_path=None)
+        for manager in [adapter.mapping_manager, adapter.navigation_manager, adapter.relocalization_manager]:
+            manager.stop = lambda: stopped
+        checked = []
+        adapter._wait_for_ros_nodes_absent = lambda names: checked.append(list(names)) or list(names)
+        again = adapter.stop_all('seq2')
+        self.assertEqual(again.feedback, FeedbackStatus.FAILURE)
+        self.assertIn('/localizer/localizer_node', checked[-1])
+        adapter._wait_for_ros_nodes_absent = lambda names: []
+        adapter._clear_active_task_sequence = lambda: None
+        adapter._end_navigation_visual_session = lambda: None
+        final = adapter.stop_all('seq3')
+        self.assertEqual(final.feedback, FeedbackStatus.SUCCESS)
+        self.assertEqual(adapter.pending_cleanup_nodes, [])
+
     def test_start_relocalization_rejects_existing_external_localizer_node(self):
         adapter = self._adapter_with_graph([("localizer_node", "/localizer")])
 

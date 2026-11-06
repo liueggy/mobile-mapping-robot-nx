@@ -203,6 +203,9 @@ class ROS2Adapter:
         # Keep control observations independent from expensive visualization callbacks.
         # Retain the group on the adapter; serialize these state updates with each other.
         self._state_callback_group = MutuallyExclusiveCallbackGroup()
+        # Service responses must not share the action callback group: action
+        # callbacks may wait for navigation_goal_lock held by an HTTP caller.
+        self._service_callback_group = MutuallyExclusiveCallbackGroup()
         if self.motion_backend == "c50c":
             self.motion_gate_subscription = self.node.create_subscription(
                 String, "/c50c/motion_state", self._motion_gate_callback, 10,
@@ -307,17 +310,17 @@ class ROS2Adapter:
         )
 
         # PGO 存图服务：停止建图时调用这个真实 service。
-        self.save_maps_client = self.node.create_client(SaveMaps, "/pgo/save_maps")
+        self.save_maps_client = self.node.create_client(SaveMaps, "/pgo/save_maps", callback_group=self._service_callback_group)
 
         # Localizer 重定位服务：设置地图和初始位姿时调用这个真实 service。
-        self.relocalize_client = self.node.create_client(Relocalize, "/localizer/relocalize")
+        self.relocalize_client = self.node.create_client(Relocalize, "/localizer/relocalize", callback_group=self._service_callback_group)
 
         # Localizer 重定位状态检查服务：用于确认 ICP 是否已经锁定。
-        self.relocalize_check_client = self.node.create_client(IsValid, "/localizer/relocalize_check")
-        self.preload_map_client = self.node.create_client(PreloadMap, "/localizer/preload_map")
+        self.relocalize_check_client = self.node.create_client(IsValid, "/localizer/relocalize_check", callback_group=self._service_callback_group)
+        self.preload_map_client = self.node.create_client(PreloadMap, "/localizer/preload_map", callback_group=self._service_callback_group)
 
         # 自定义拓扑导航运行时服务：发目标前同步最新 topology.json。
-        self.topo_set_topology_client = self.node.create_client(SetTopologyFile, "/topo_nav/set_topology_file")
+        self.topo_set_topology_client = self.node.create_client(SetTopologyFile, "/topo_nav/set_topology_file", callback_group=self._service_callback_group)
 
         # Server-side backend selection; never accepted from browser/profile input.
         self.bridge_motion_service_name = (
@@ -3484,6 +3487,22 @@ class ROS2Adapter:
         reloc_result = self.relocalization_manager.stop()
         nav_result = self.navigation_manager.stop()
         mapping_result = self.mapping_manager.stop()
+        # A launch parent exiting is not proof that its ROS children disappeared.
+        owned_nodes = list(getattr(self, "pending_cleanup_nodes", []))
+        if nav_result.was_running:
+            owned_nodes.extend(["/localizer/localizer_node", "/topo_nav_node", "/fastlio2/lio_node", "/nav_safety_supervisor"])
+        if reloc_result.was_running:
+            owned_nodes.extend(["/localizer/localizer_node", "/fastlio2/lio_node"])
+        if mapping_result.was_running:
+            owned_nodes.extend(["/fastlio2/lio_node", "/pgo/pgo_node"])
+        self.pending_cleanup_nodes = sorted(set(owned_nodes))
+        remaining = self._wait_for_ros_nodes_absent(self.pending_cleanup_nodes) if self.pending_cleanup_nodes else []
+        self.pending_cleanup_nodes = remaining
+        if remaining:
+            self._set_navigation_status(active=False, state="cleanup_pending",
+                message="Owned launch exited but ROS nodes remain: " + ", ".join(remaining))
+            return self._create_feedback(seq, False,
+                "Stop cleanup incomplete; ROS nodes remain: " + ", ".join(remaining))
         self.current_goal_handle = None
         self.current_goal_node_name = None
         self.paused_goal_node_name = None
