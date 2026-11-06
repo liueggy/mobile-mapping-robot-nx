@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -71,6 +71,11 @@ interface DiagnosticsTabProps {
 }
 
 export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
+  const generationRef = useRef(0);
+  const flightRef = useRef<Promise<void> | null>(null);
+  const checkPendingRef = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const [statusError, setStatusError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
@@ -85,13 +90,13 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const localizerPoseAvailable = Boolean(currentPosition);
-  const relocalizationLocked = (
-    relocalizationFeedback?.feedback === 1
-    || status?.state === SystemState.LOCALIZATION_COMPLETE
-  );
+  const relocalizationLocked = status?.localization_locked === true;
   const yaw = useMemo(() => getYaw(odometry), [odometry]);
 
-  const loadDiagnostics = useCallback(async () => {
+  const loadDiagnostics = useCallback((): Promise<void> => {
+    if (flightRef.current) { return flightRef.current; }
+    const generation = generationRef.current;
+    const request = (async () => {
     const [statusResult, feedbackResult, positionResult, odomResult, trajectoryResult, cloudResult] = await Promise.allSettled([
       statusAPI.getStatus(),
       statusAPI.getFeedback(8),
@@ -101,8 +106,15 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
       rosAPI.getVizCloud(),
     ]);
 
+    if (generation !== generationRef.current) { return; }
     if (statusResult.status === 'fulfilled') {
       setStatus(statusResult.value.data);
+      setStatusError('');
+      if (!statusResult.value.data.localization_locked) { setRelocalizationFeedback(null); }
+    } else {
+      setStatus(null);
+      setRelocalizationFeedback(null);
+      setStatusError('系统状态未更新，锁定和进程状态未知。');
     }
     if (feedbackResult.status === 'fulfilled') {
       setFeedback(feedbackResult.value.data);
@@ -137,24 +149,57 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
     }
     setRosError(rosErrors.length > 0 ? `${rosErrors.join(', ')} 数据不可用` : '');
     setLastUpdated(new Date());
+    })();
+    flightRef.current = request;
+    void request.finally(() => {
+      if (flightRef.current === request) { flightRef.current = null; }
+    });
+    return request;
   }, []);
 
   useEffect(() => {
     if (!active || !autoRefresh) { return; }
-    loadDiagnostics();
-    const interval = window.setInterval(loadDiagnostics, 1500);
-    return () => window.clearInterval(interval);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await loadDiagnostics();
+      if (!stopped) { timer = setTimeout(poll, 1500); }
+    };
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
   }, [active, autoRefresh, loadDiagnostics]);
 
+  useEffect(() => {
+    setChecking(false);
+    return () => {
+      generationRef.current += 1;
+      flightRef.current = null;
+      checkPendingRef.current = false;
+    };
+  }, [active]);
+
   const handleCheckRelocalization = async () => {
+    if (checkPendingRef.current) { return; }
+    checkPendingRef.current = true;
+    const generation = generationRef.current;
+    setChecking(true);
+    setRelocalizationFeedback(null);
     setRelocalizationError('');
     try {
       const response = await relocalizationAPI.check();
+      if (generation !== generationRef.current) { return; }
       setRelocalizationFeedback(response.data);
       await loadDiagnostics();
     } catch (err) {
+      if (generation !== generationRef.current) { return; }
       setRelocalizationFeedback(null);
+      setStatus(null);
       setRelocalizationError(err instanceof Error ? err.message : '重定位检查失败');
+    } finally {
+      if (generation === generationRef.current) {
+        checkPendingRef.current = false;
+        setChecking(false);
+      }
     }
   };
 
@@ -191,8 +236,9 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
         </Stack>
       </Stack>
 
-      {(positionError || relocalizationError || rosError) && (
+      {(statusError || positionError || relocalizationError || rosError) && (
         <Stack spacing={1} sx={{ mb: 2 }}>
+          {statusError && <Alert severity="warning">{statusError}</Alert>}
           {positionError && <Alert severity="warning">{positionError}</Alert>}
           {relocalizationError && <Alert severity="error">{relocalizationError}</Alert>}
           {rosError && <Alert severity="warning">{rosError}</Alert>}
@@ -242,6 +288,7 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
             <Button
               variant="outlined"
               startIcon={<Sensors />}
+              disabled={checking}
               onClick={handleCheckRelocalization}
               fullWidth
             >
@@ -284,17 +331,17 @@ export default function DiagnosticsTab({ active = true }: DiagnosticsTabProps) {
                 <Chip
                   size="small"
                   color={status?.mapping_running ? 'success' : 'default'}
-                  label={status?.mapping_running ? '建图进程运行' : '建图未运行'}
+                  label={status?.mapping_running ? '建图进程运行' : status ? '建图未运行' : '建图状态未知'}
                 />
                 <Chip
                   size="small"
                   color={status?.navigation_running ? 'success' : 'default'}
-                  label={status?.navigation_running ? '导航进程运行' : '导航未运行'}
+                  label={status?.navigation_running ? '导航进程运行' : status ? '导航未运行' : '导航状态未知'}
                 />
                 <Chip
                   size="small"
                   color={status?.relocalization_running ? 'success' : 'default'}
-                  label={status?.relocalization_running ? '重定位进程运行' : '重定位未运行'}
+                  label={status?.relocalization_running ? '重定位进程运行' : status ? '重定位未运行' : '重定位状态未知'}
                 />
               </Stack>
 
