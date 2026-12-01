@@ -1,0 +1,15 @@
+[Unit]
+Description=C50C Flydigi gamepad manual control
+After=c50c-control-web.service
+Wants=c50c-control-web.service
+
+[Service]
+User=a
+EnvironmentFile=/home/a/.config/c50c-control-web.env
+ExecStart=/usr/bin/python3 -u /home/a/c50c_ws/scripts/gamepad_control.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
