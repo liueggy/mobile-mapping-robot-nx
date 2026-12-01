@@ -13,7 +13,7 @@ EVENT = struct.Struct("=IhBB")
 A, B, X, Y, LB, RB = range(6)
 GEARS = (200, 300, 400)
 LONG_PRESS_MS = 800
-TURN_LIMIT = 100  # mrad/s
+TURN_LIMIT = 500  # mrad/s
 
 
 def ramp(target, previous, step):
@@ -136,7 +136,7 @@ async def drive(client, token, pad):
                         return
                     vx, wz = pad.speed()
                     vx = ramp(vx, last_vx, 3)
-                    wz = ramp(wz, last_wz, 10)
+                    wz = ramp(wz, last_wz, 50)
                     last_vx, last_wz = vx, wz
                     seq += 1
                     await ws.send_json(dict(type="cmd", seq=seq, vx=vx, wz=wz,

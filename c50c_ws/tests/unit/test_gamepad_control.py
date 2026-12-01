@@ -23,7 +23,7 @@ class GamepadTest(unittest.TestCase):
         self.assertFalse(self.event(LB, 1, kind=129))
         self.event(LB, 0)
         for key, expected in ((Y, (200, 0)), (A, (-200, 0)),
-                              (X, (0, 100)), (B, (0, -100))):
+                              (X, (0, 500)), (B, (0, -500))):
             self.event(key, 1)
             self.assertEqual(self.pad.speed(), expected)
             self.assertFalse(self.event(LB, 1))
