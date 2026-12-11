@@ -42,6 +42,7 @@ class BridgeState:
     ready = True
     motion_enabled = True
     manual_active = False
+    aux_active = False
     manual_max_vx = 0.5
     max_vx = 0.15
     max_wz = 0.5

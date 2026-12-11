@@ -85,3 +85,23 @@ sudo systemctl start c50c-serial
 运行速度可能放行活动导航的新指令，不代表恢复暂停任务，也不影响蓝牙控制权。物理急停独立保留。
 
 原cmd_topic/use_twist_stamped参数仅保留旧服务配置兼容；实际输入话题由gated_cmd_topic控制，数据格式始终为带代次JSON。
+
+
+## ROS 2 升降和云台（UART3）
+
+使用已烧录 v1.3 云台协议的 C50C。复用现有串口桥（115200、8N1），同一串口只运行一个桥接节点。
+
+1. 调用 `/c50c/set_motion_enabled`（`std_srvs/srv/SetBool`，`true`）申请 UART3。
+2. 调用 `/c50c/set_aux_control`（同类型，`true`）。桥接先发零帧，暂停行走。使用响应 JSON 的 `instance` 和 `generation`，并检查 `enabled`、`ready` 与 `aux_active`。
+3. 向 `/c50c/aux_cmd`（`std_msgs/msg/String`）以 20 Hz 发布 JSON。每条包含上述 `instance`、整数 `generation`、`command` 和下表字段。
+
+| command | 参数（整数） | 说明 |
+| --- | --- | --- |
+| lift | direction: -1 / 0 / 1 | 下降 / 停止 / 上升 |
+| gimbal_position | angle_mrad: -2950..2950；speed_limit_crad_s: 0..120 | 绝对角度与限速，0 使用固件默认 0.5 rad/s |
+| gimbal_velocity | velocity_mrad_s: -1200..1200 | 有符号角速度，0 停止 |
+| stop | 无 | 输出零帧 |
+
+升降与云台互斥。定角也需持续刷新。最后一条命令超过 150 ms，桥接恢复零帧并保持辅助模式。退出时发 `stop`，再调用 `set_aux_control(false)`。回到行走后使用新的 generation 发送指令。抢占、串口中断或就绪丢失后，重新申请和选择辅助模式，禁止重放旧指令。
+
+UART3 当前没有实际升降位置和云台到位回传。规划端应独立限制升降通电时间，并将实测全程上升约 9.6 秒、下降约 9 秒作为开环估算。云台仍受固件角度限制。

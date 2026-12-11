@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""C50C v1.2 STM32 USART3 <-> ROS 2 /cmd_vel bridge.
+"""C50C STM32 USART3 <-> ROS 2 motion bridge.
 
 Only publish nonzero motor commands when both fresh feedback streams confirm
 UART3 ownership, armed state, physical enable and no faults. Never replay old
@@ -42,11 +42,34 @@ def encode_command(vx: float, wz: float) -> bytes:
         raise ValueError("non-finite /cmd_vel")
     if abs(vx) > 0.7 or abs(wz) > 1.0:
         raise ValueError("/cmd_vel out of firmware range")
-    body = b"\x7b\x00\x00" + struct.pack(">hhh", round(vx * 1000), 0, round(wz * 1000))
-    xor = 0
-    for b in body:
-        xor ^= b
-    return body + bytes((xor, 0x7D))
+    return encode_frame(0, 0, round(vx * 1000), 0, round(wz * 1000))
+
+
+def encode_frame(mode: int, arg: int, x: int, y: int = 0, z: int = 0) -> bytes:
+    body = bytes((0x7B, mode, arg)) + struct.pack(">hhh", x, y, z)
+    return body + bytes((_xor(body), 0x7D))
+
+
+def encode_aux_command(data: dict) -> bytes:
+    command = data.get("command")
+    fields = set(data) - {"instance", "generation", "command"}
+
+    def integer(name, minimum, maximum):
+        value = data[name]
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ValueError(f"invalid {name}")
+        return value
+
+    if command == "lift" and fields == {"direction"}:
+        return encode_frame(0, 0, 0, integer("direction", -1, 1))
+    if command == "gimbal_position" and fields == {"angle_mrad", "speed_limit_crad_s"}:
+        return encode_frame(0x22, integer("speed_limit_crad_s", 0, 120),
+                            integer("angle_mrad", -2950, 2950))
+    if command == "gimbal_velocity" and fields == {"velocity_mrad_s"}:
+        return encode_frame(0x23, 0, integer("velocity_mrad_s", -1200, 1200))
+    if command == "stop" and not fields:
+        return FRAME_ZERO
+    raise ValueError("invalid auxiliary command")
 
 
 def check_frame(frame: bytes, length: int, header: int, tail: int) -> bool:
@@ -107,6 +130,9 @@ class C50CBridge(Node):
         # Idle/released UART never competes with the Bluetooth controller.
         self.uart_requested = False
         self.manual_active = False
+        self.aux_active = False
+        self.aux_frame = FRAME_ZERO
+        self.aux_at = None
         self.manual_last_cmd_at = None
         self.acc = self.gyro = None
         self.last_telemetry_publish = 0.0
@@ -121,6 +147,10 @@ class C50CBridge(Node):
             String, "/c50c/manual_cmd_vel", self.on_manual_command, 1)
         self.navigation_release_subscription = self.create_subscription(
             String, "/c50c/release_navigation", self.on_navigation_release, 10)
+        self.aux_service = self.create_service(
+            SetBool, "/c50c/set_aux_control", self.set_aux_control)
+        self.aux_subscription = self.create_subscription(
+            String, "/c50c/aux_cmd", self.on_aux_command, 1)
         self.telemetry_pub = self.create_publisher(String, "/c50c/telemetry", 1)
         self.ser = None
         self.rx = bytearray()
@@ -159,6 +189,48 @@ class C50CBridge(Node):
         self.target_vx = 0.0
         self.target_wz = 0.0
         self.last_cmd_at = None
+        self.aux_frame = FRAME_ZERO
+        self.aux_at = None
+
+    def set_aux_control(self, request, response):
+        if (not self.motion_enabled or not self.uart_requested or self.manual_active
+                or not self.ready or not self.is_ready(time.monotonic())):
+            response.success = False
+            response.message = "Acquire UART3 and enable the motion gate first"
+            return response
+        self.clear_cmd()
+        try:
+            self.write_frame(FRAME_ZERO)
+        except (OSError, serial.SerialException) as exc:
+            self.close_serial(str(exc))
+            response.success = False
+            response.message = "Serial stop unconfirmed"
+            return response
+        self.aux_active = bool(request.data)
+        self.motion_generation += 1
+        self.publish_motion_state()
+        response.success = True
+        response.message = json.dumps(self.motion_state())
+        return response
+
+    def on_aux_command(self, msg):
+        now = time.monotonic()
+        if (not self.aux_active or not self.motion_enabled or not self.uart_requested
+                or self.manual_active or not self.ready or not self.is_ready(now)):
+            return
+        try:
+            data = json.loads(msg.data)
+            if (not isinstance(data, dict)
+                    or data.get("instance") != self.motion_instance
+                    or type(data.get("generation")) is not int
+                    or data["generation"] != self.motion_generation):
+                return
+            frame = encode_aux_command(data)
+        except (TypeError, ValueError, OverflowError):
+            self.clear_cmd()
+            return
+        self.aux_frame = frame
+        self.aux_at = now
 
     def on_manual_command(self, msg):
         if not self.manual_active:
@@ -168,8 +240,8 @@ class C50CBridge(Node):
             self.manual_last_cmd_at = self.last_cmd_at
 
     def on_gated_command(self, msg):
-        if self.manual_active:
-            return  # Navigation and manual control never share an actuator input.
+        if self.manual_active or self.aux_active:
+            return  # Only the selected control path may send motion.
         self.accept_epoch_command(msg)
 
     def on_navigation_release(self, msg):
@@ -226,6 +298,8 @@ class C50CBridge(Node):
             self.warn_slow("invalid_cmd", "拒绝非法 /cmd_vel：仅允许 linear.x±0.7 与 angular.z±1.0，其他轴为零")
             return
         # Deliberately discard commands received before the safety gate is READY.
+        if self.aux_active:
+            return
         if not self.motion_enabled or not self.ready:
             self.clear_cmd()
             return
@@ -238,7 +312,8 @@ class C50CBridge(Node):
 
     def motion_state(self):
         return {"instance": self.motion_instance, "generation": self.motion_generation,
-                "enabled": self.motion_enabled, "ready": self.ready}
+                "enabled": self.motion_enabled, "ready": self.ready,
+                "aux_active": self.aux_active}
 
     def publish_motion_state(self):
         msg = String()
@@ -282,6 +357,7 @@ class C50CBridge(Node):
             return response
         self.clear_cmd()
         self.motion_enabled = False
+        self.aux_active = False
         if not self.acquire_uart():
             self.release_uart()
             response.success = False
@@ -295,6 +371,7 @@ class C50CBridge(Node):
         return response
 
     def release_uart(self):
+        self.aux_active = False
         self.motion_enabled = False
         self.manual_active = False
         self.manual_last_cmd_at = None
@@ -319,6 +396,10 @@ class C50CBridge(Node):
                                 else "Inhibited and relinquished locally; serial stop unconfirmed")
             return response
         # Repeated requests only perform the initial acquisition handshake.
+        if self.aux_active:
+            response.success = False
+            response.message = "Leave auxiliary control before acquiring manual control"
+            return response
         if not self.manual_active:
             self.clear_cmd()
             self.motion_enabled = False
@@ -356,6 +437,9 @@ class C50CBridge(Node):
         self.telemetry_pub.publish(msg)
 
     def reset_feedback(self):
+        if self.aux_active:
+            self.motion_enabled = False
+            self.motion_generation += 1
         if self.manual_active and self.motion_enabled:
             self.motion_enabled = False
             self.motion_generation += 1
@@ -461,7 +545,7 @@ class C50CBridge(Node):
         if new_ready:
             self.get_logger().info("底盘已就绪：owner=USART3、解锁、使能且双回传正常")
         else:
-            if self.manual_active and self.motion_enabled:
+            if (self.manual_active or self.aux_active) and self.motion_enabled:
                 self.motion_enabled = False
                 self.motion_generation += 1
                 self.publish_motion_state()
@@ -511,6 +595,12 @@ class C50CBridge(Node):
             elif not self.motion_enabled:
                 self.clear_cmd()
                 self.write_frame(FRAME_ZERO)
+            elif self.aux_active:
+                if self.ready and self.aux_at is not None and now - self.aux_at < 0.15:
+                    self.write_frame(self.aux_frame)
+                else:
+                    self.clear_cmd()
+                    self.write_frame(FRAME_ZERO)
             elif (self.ready and self.last_cmd_at is not None
                   and now - self.last_cmd_at < self.cmd_timeout):
                 self.write_frame(encode_command(self.target_vx, self.target_wz))

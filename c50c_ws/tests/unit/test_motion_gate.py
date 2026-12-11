@@ -34,7 +34,7 @@ class FakeSerial:
 
 
 def load_class():
-    tree = ast.parse(SOURCE.read_text())
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.Assign))]
     ns = dict(json=json, math=math, struct=struct, time=time, Optional=Optional,
               Node=object, String=String, serial=SimpleNamespace(SerialException=OSError),
@@ -57,6 +57,7 @@ def make_bridge():
     b.ready = True
     b.uart_requested = True
     b.manual_active = False
+    b.aux_active = False
     b.manual_last_cmd_at = None
     b.publish_telemetry = lambda now: None
     b.max_vx, b.max_wz = 0.15, 0.5
@@ -154,8 +155,52 @@ class MotionGateTest(unittest.TestCase):
         self.assertFalse(b.motion_enabled)
         self.assertIsNone(b.ser)
 
+    def test_auxiliary_frames_and_timeout_exclude_drive(self):
+        b = make_bridge()
+        self.assertTrue(toggle(b, True).success)
+        response = b.set_aux_control(SimpleNamespace(data=True), SimpleNamespace())
+        self.assertTrue(response.success)
+        epoch = dict(instance=b.motion_instance, generation=b.motion_generation)
+        b.on_cmd_vel(command())
+        self.assertIsNone(b.last_cmd_at)
+        for payload, fields in [
+            (dict(command="lift", direction=-1), (0, 0, 0, -1, 0)),
+            (dict(command="gimbal_position", angle_mrad=-1200, speed_limit_crad_s=50),
+             (0x22, 50, -1200, 0, 0)),
+            (dict(command="gimbal_velocity", velocity_mrad_s=750), (0x23, 0, 750, 0, 0)),
+        ]:
+            b.on_aux_command(SimpleNamespace(data=json.dumps(dict(epoch, **payload))))
+            b.step()
+            frame = b.ser.frames[-1]
+            self.assertTrue(N["check_frame"](frame, 11, 0x7B, 0x7D))
+            self.assertEqual(struct.unpack(">BBhhh", frame[1:9]), fields)
+        b.aux_at = time.monotonic() - 0.2
+        b.step()
+        self.assertEqual(b.ser.frames[-1], N["FRAME_ZERO"])
+        self.assertTrue(b.aux_active)
+
+    def test_auxiliary_rejects_old_epoch_and_stops_on_bluetooth_takeover(self):
+        b = make_bridge()
+        toggle(b, True)
+        b.set_aux_control(SimpleNamespace(data=True), SimpleNamespace())
+        payload = dict(instance=b.motion_instance, generation=b.motion_generation - 1,
+                       command="lift", direction=1)
+        b.on_aux_command(SimpleNamespace(data=json.dumps(payload)))
+        b.step()
+        self.assertEqual(b.ser.frames[-1], N["FRAME_ZERO"])
+        payload["generation"] = b.motion_generation
+        b.on_aux_command(SimpleNamespace(data=json.dumps(payload)))
+        b.step()
+        self.assertNotEqual(b.ser.frames[-1], N["FRAME_ZERO"])
+        b.owner = 4
+        count = len(b.ser.frames)
+        b.step()
+        self.assertEqual(len(b.ser.frames), count)
+        self.assertFalse(b.motion_enabled)
+        self.assertIsNone(b.aux_at)
+
     def test_startup_default_is_inhibited(self):
-        tree=ast.parse(SOURCE.read_text())
+        tree=ast.parse(SOURCE.read_text(encoding="utf-8"))
         ctor=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="__init__")
         assigns=[n for n in ast.walk(ctor) if isinstance(n,ast.Assign)]
         self.assertTrue(any(isinstance(t,ast.Attribute) and t.attr=="motion_enabled"
