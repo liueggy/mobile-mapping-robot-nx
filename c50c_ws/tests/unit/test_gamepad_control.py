@@ -58,3 +58,29 @@ class GamepadTest(unittest.TestCase):
         self.assertFalse(self.pad.neutral())
         self.assertEqual(ramp(400, 0, 3), 3)
         self.assertEqual(ramp(0, 300, 3), 0)
+
+    def test_stick_rejects_small_cross_axis_and_preserves_diagonal(self):
+        self.pad.axes = {0: 2200, 1: -26000}
+        vx, wz = self.pad.speed()
+        self.assertGreater(vx, 0)
+        self.assertEqual(wz, 0)
+        self.pad.axes = {0: 20000, 1: -20000}
+        vx, wz = self.pad.speed()
+        self.assertGreater(vx, 0)
+        self.assertLess(wz, 0)
+
+    def test_radial_neutral_matches_output(self):
+        self.pad.axes = {0: 2100, 1: 2100}
+        self.assertTrue(self.pad.neutral())
+        self.assertEqual(self.pad.speed(), (0, 0))
+        self.pad.axes = {0: 3500, 1: 3500}
+        self.assertFalse(self.pad.neutral())
+
+    def test_steering_preserves_forward_and_scales_with_gear(self):
+        self.pad.axes = {0: 0, 1: -32768}
+        for gear, pair in enumerate(((200, 400), (300, 600), (400, 800))):
+            self.pad.gear = gear
+            self.pad.axes[0] = 32767
+            self.assertEqual(self.pad.speed(), (pair[0], -pair[1]))
+        self.pad.axes[1] = 0
+        self.assertEqual(self.pad.speed(), (0, -500))
