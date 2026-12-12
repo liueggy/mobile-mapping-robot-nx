@@ -1,6 +1,20 @@
 # NX 三维测绘机器人代码
 本仓库以 /home/a 为根，使用白名单。保留现有运行目录、服务和网络设置。
 
+## 2026-12-12 进度与下一步
+
+当前阶段为跨端联调。下一次开发从 [路线图 P0](nx_deploy_reference/ROADMAP.md) 开始，先验证 NX 能否独立完成一次可停止、可追溯的定点扫描。下方历史参数按各条记录日期理解。
+
+| 模块与版本 | 已完成和验证范围 | 下一项待验 |
+| --- | --- | --- |
+| [C50C V4.3 固件](https://github.com/liueggy/c50c-diff-chassis/tree/07310ac) · Eggy | 差速双轮、编码器与使能拨片已实测。轮距实测 550 mm。USART3 接 NX，UART4 接 JDY-33，达妙走 CAN。蓝牙点动已实测。 | 核对实板版本。5° 点动与 CAN 有效绿灯在 Windows 本地，远端基线点动约 2.9°。 |
+| [NX 桥接](c50c_ws/src/c50c_chassis_bridge/README.md) · 0c1c356 | 已接入升降、云台定角和速度控制，辅助模式独占串口输出。该版曾在 NX 通过 78 项离线测试。 | 核对运行服务是否加载新版，验证辅助控制切换、失联停车和蓝牙接管。 |
+| [手柄](c50c_ws/scripts/gamepad_control.py) · 5de67b4 | 已上车试用，三档 0.2 / 0.3 / 0.4 m/s。按 20 Hz 目标发令，后台记录摇杆与下发值。6 项手柄测试通过。 | 补实测轮速对照。复核试车结束时的设备掉线和服务恢复。 |
+| [Web 与导航](fastlio2_nav2/src/unitree-b2-slam-web/docs/WEB_DEV_RELEASE_CHECKLIST.md) | 建图、定位、拓扑、导航、诊断和点云预览已有软件验收记录，web_dev 已并入 main。 | 临时地图保存重开、真实重定位、单点及多点导航和停车距离仍需逐项验收。 |
+| [Android](https://github.com/liueggy/Android_Control_App/tree/d29631b) · main | 蓝牙遥控、紧急接管、云台三档、升降估算和 3D 网格已实现。最新模型含伸缩内轴和套环，[签名构建通过](https://github.com/liueggy/Android_Control_App/actions/runs/48783802703)。 | 核对手机安装版本、点动实际角度、模型与实物方向及反馈失效提示。 |
+
+**运行边界**　NX 上次同步到 main 的 5de67b4。本次 SSH 超时，当前运行版本待查。UART3 使用 115200、8N1，回传轮速、IMU、电压和控制权。蓝牙可读云台角度，UART3 尚缺云台角度。升降没有位置传感器，实测上行约 9.6 s、下行约 9 s，时间估算不能确认到位。云台仍有软件角度限制，连续跨圈尚未验证。
+
 ## 纳入范围
 - c50c_ws/src：底盘 ROS 2 桥接。
 - c50c_ws/scripts：速度转发。
