@@ -30,6 +30,10 @@
 #include "driver_node.h"
 #include "lds.h"
 
+#ifdef BUILDING_ROS2
+#include "publisher_demand.h"
+#endif
+
 namespace livox_ros {
 
 /** Send pointcloud message Data to ros subscriber or save them in rosbag file */
@@ -149,6 +153,8 @@ class Lddc final {
   PublisherPtr global_imu_pub_;
   rosbag::Bag *bag_;
 #elif defined BUILDING_ROS2
+  PublisherDemand cloud_demand_[kMaxSourceLidar];
+  PublisherDemand imu_demand_[kMaxSourceLidar];
   PublisherPtr private_pub_[kMaxSourceLidar];
   PublisherPtr global_pub_;
   PublisherPtr private_imu_pub_[kMaxSourceLidar];
