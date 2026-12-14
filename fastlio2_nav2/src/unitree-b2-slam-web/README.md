@@ -326,7 +326,9 @@ ros2 launch unitree_navigation_bringup navigation_g1.launch.py \
 建图：
 
 - `POST /api/mapping/start`
-- `POST /api/mapping/stop`
+- `POST /api/mapping/stop` 必须传入 JSON 字段 `session_id` 和 `map_name`，取自确认操作时的 `GET /api/status` 中的 `operation_context.session_id` 与 `last_map_name`。请先确认 `mapping_guarded_stop` 为 true。
+- 会话和地图名用于防止过期操作，不能替代身份认证。保存到新目录，检查全局二进制 PCD，以及请求保存的关键帧和位姿。检查失败时保留运行中的会话，核对反馈和状态后可重试。超时导出的暂存文件位于目标父目录的 `.mapping-pending`，不作为已存地图展示。
+- 差速车的 PGO 退出备份使用本次建图日志同名的独立工作目录。正常保存并停止后清除重复备份，异常退出时可检查该目录。请勿用全局停止代替建图保存。
 
 导航和重定位：
 

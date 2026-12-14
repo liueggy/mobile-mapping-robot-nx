@@ -1,3 +1,5 @@
+import tempfile
+import shutil
 import os  # 需要 os.getpgid 来定位 ros2 launch 的进程组。
 import re  # 需要正则限制 launch 参数文件名，避免前端输入变成任意 shell。
 import shlex  # 需要 shlex.quote 安全拼接 bash source 命令。
@@ -56,6 +58,9 @@ class MappingProcessState:  # 表示当前建图进程运行状态。
     config: MappingLaunchConfig  # 本次启动使用的建图配置。
     viz: Dict[str, float]  # FAST-LIO 可视化降采样参数。
     global_map_name: str  # PGO 保存的全局 PCD 文件名。
+    recovery_dir: Path
+    saved: bool = False  # Stop may time out after a verified export.
+
 
 
 @dataclass
@@ -93,14 +98,21 @@ class MappingProcessManager:  # 管理 Web 触发的建图 ros2 launch 进程。
         if self._process is not None and self._process.poll() is None:  # 如果已有运行中的建图进程。
             raise RuntimeError("Mapping launch is already running")  # 拒绝重复启动，避免多套 SLAM 抢 topic。
         self.log_dir.mkdir(parents=True, exist_ok=True)  # 确保日志目录存在。
-        log_path = self.log_dir / f"mapping_{int(time.time())}.log"  # 生成本次建图日志路径。
+        viz = self._read_visual_config(config.lio_config_file)
+        global_name = self._read_global_map_name(config.pgo_config_file)
+        if not global_name or Path(global_name).name != global_name or not global_name.endswith(".pcd"):
+            raise ValueError("Invalid global PCD file name")
+        # diff_car PGO writes ./maps/diff_car_unspecified on exit. Isolate it
+        # per launch, including exits without a successful explicit save.
+        recovery = Path(tempfile.mkdtemp(prefix="mapping_", dir=self.log_dir)).resolve()
+        log_path = recovery.with_suffix(".log")  # 生成本次建图日志路径。
         log_handle = log_path.open("a", encoding="utf-8")  # 打开日志文件供子进程写入。
         command = self._build_command(config)  # 生成固定白名单 launch 命令。
         process = self.popen_factory(  # 启动 ros2 launch。
             command,  # bash -lc 命令数组。
             stdout=log_handle,  # 标准输出写日志。
             stderr=subprocess.STDOUT,  # 标准错误合并进同一个日志。
-            cwd=str(self.source_root),  # 以源码根作为工作目录，便于相对路径排查。
+            cwd=str(recovery),
             start_new_session=True,  # 创建独立进程组，停止时可以整体 Ctrl+C。
         )
         self._process = process  # 保存进程句柄。
@@ -111,8 +123,9 @@ class MappingProcessManager:  # 管理 Web 触发的建图 ros2 launch 进程。
             log_path=str(log_path),  # 记录日志路径。
             started_at=time.time(),  # 记录启动时间。
             config=config,  # 记录启动配置。
-            viz=self._read_visual_config(config.lio_config_file),  # 读取 FAST-LIO viz 降采样参数。
-            global_map_name=self._read_global_map_name(config.pgo_config_file),  # 读取 PGO 全局地图文件名。
+            viz=viz,  # 读取 FAST-LIO viz 降采样参数。
+            recovery_dir=recovery,
+            global_map_name=global_name,  # 读取 PGO 全局地图文件名。
         )
         return self._state  # 返回运行状态。
 
@@ -123,8 +136,9 @@ class MappingProcessManager:  # 管理 Web 触发的建图 ros2 launch 进程。
         process = self._process  # 保存当前进程引用。
         state = self._state  # 保存当前状态引用。
         try:  # 优先走温和关闭。
-            pgid = self.getpgid(process.pid)  # 获取 ros2 launch 进程组 id。
-            self.killpg(pgid, signal.SIGINT)  # 向整个进程组发 SIGINT，相当于 Ctrl+C。
+            # Non-interactive ros2 launch forwards SIGINT to its own children.
+            # Signalling the group too interrupts PGO twice during its exit dump.
+            process.send_signal(signal.SIGINT)
             process.wait(timeout=timeout_sec)  # 等待 ROS2 节点清理退出。
         except subprocess.TimeoutExpired:  # 如果 SIGINT 后仍未退出。
             pgid = self.getpgid(process.pid)  # 重新获取进程组 id。
@@ -136,6 +150,9 @@ class MappingProcessManager:  # 管理 Web 触发的建图 ros2 launch 进程。
                 self._close_log_handle()
                 self._process = None
                 self._state = None
+        if state.saved and process.poll() is not None:
+            # Only the private redundant exit dump, never the requested map.
+            shutil.rmtree(state.recovery_dir, ignore_errors=True)
         return MappingStopResult(True, state.pid, state.log_path)  # 返回停止结果。
 
     def current_state(self) -> Optional[MappingProcessState]:  # 查询当前建图进程状态。

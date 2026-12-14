@@ -49,7 +49,8 @@ apiClient.interceptors.response.use(
 export const mappingAPI = {
   start: (config?: MappingConfig) =>
     apiClient.post<Feedback>('/mapping/start', config || { pcdmap_index: [] }),
-  stop: () => apiClient.post<Feedback>('/mapping/stop'),
+  stop: (session_id: string, map_name: string) =>
+    apiClient.post<Feedback>('/mapping/stop', { session_id, map_name }),
 };
 
 // ==================== 地图管理 API ====================

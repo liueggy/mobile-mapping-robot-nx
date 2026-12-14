@@ -1,6 +1,7 @@
 import unittest  # 使用标准库 unittest，避免增加后端测试依赖。
 from pathlib import Path  # 用 Path 创建测试地图路径。
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from unittest.mock import Mock
 from types import SimpleNamespace
 
 from models import FeedbackStatus, NavigationConfig, RelocalizationConfig, SystemState
@@ -65,6 +66,84 @@ class ROS2AdapterLifecycleTest(unittest.TestCase):
         adapter.state = SystemState.IDLE
         adapter.feedback_history = []
         return adapter
+
+    def _mapping(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        adapter = self._adapter_with_graph([])
+        adapter.state = SystemState.MAPPING
+        adapter.operation_context = {"session_id": "session1", "operation": "mapping"}
+        state = SimpleNamespace(saved=False, global_map_name="test.pcd", pid=52, log_path="test",
+                                config=SimpleNamespace(map_name="demo", save_patches=True,
+                                                       save_dir=str(Path(tmp.name) / "demo")))
+        adapter.mapping_manager = Mock()
+        adapter.mapping_manager.current_state.return_value = state
+        adapter.mapping_manager.stop.return_value = SimpleNamespace(was_running=True, pid=52)
+        adapter.save_maps_client = object()
+        adapter._call_service = Mock()
+        return adapter, state
+
+    @staticmethod
+    def _export(client, request, service, **kwargs):
+        folder = Path(request.file_path)
+        (folder / "patches").mkdir()
+        data = b"FIELDS x y z\nSIZE 4 4 4\nCOUNT 1 1 1\nPOINTS 1\nDATA binary\n" + bytes(12)
+        (folder / "test.pcd").write_bytes(data)
+        (folder / "patches" / "0.pcd").write_bytes(data)
+        (folder / "poses.txt").write_text("0.pcd 0 0 0 1 0 0 0\n")
+        return SimpleNamespace(success=True, message="saved")
+
+    def test_mapping_rejects_wrong_target_duplicate_start_and_absent_launch(self):
+        a, state = self._mapping()
+        for session, name in [("", "demo"), ("session2", "demo"), ("session1", "other")]:
+            self.assertFalse(a.stop_mapping("1", session, name).feedback)
+        self.assertFalse(a.start_mapping("2").feedback)
+        self.assertEqual(a.state, SystemState.MAPPING)
+        a.mapping_manager.current_state.return_value = None
+        self.assertFalse(a.stop_mapping("3", "session1", "demo").feedback)
+        a._call_service.assert_not_called()
+        a.mapping_manager.stop.assert_not_called()
+
+    def test_mapping_save_retry_isolated_and_stop_retry_does_not_overwrite(self):
+        a, state = self._mapping()
+        output = Path(state.config.save_dir)
+        def partial(*args, **kwargs):
+            result = self._export(*args, **kwargs)
+            (Path(args[1].file_path) / "test.pcd").write_bytes(b"")
+            return result
+        for failure in [TimeoutError("late"), partial, lambda *args, **kw: SimpleNamespace(success=False, message="no keyframes")]:
+            a._call_service.side_effect = failure
+            result = a.stop_mapping("1", "session1", "demo")
+            self.assertFalse(result.feedback)
+            self.assertFalse(result.details["save_success"])
+            self.assertTrue(result.details["mapping_running"])
+            self.assertEqual(result.state, SystemState.MAPPING)
+            self.assertFalse(output.exists())
+            a.mapping_manager.stop.assert_not_called()
+        a._call_service.side_effect = self._export
+        a.mapping_manager.stop.side_effect = TimeoutError("slow shutdown")
+        result = a.stop_mapping("2", "session1", "demo")
+        self.assertFalse(result.feedback)
+        self.assertTrue(result.details["save_success"])
+        self.assertTrue(result.details["mapping_running"])
+        self.assertTrue((output / "test.pcd").exists())
+        self.assertEqual(len({call.args[1].file_path for call in a._call_service.call_args_list}), 4)
+        a.mapping_manager.stop.side_effect = None
+        result = a.stop_mapping("3", "session1", "demo")
+        self.assertEqual(a._call_service.call_count, 4)
+        self.assertTrue(result.feedback)
+        self.assertFalse(result.details["mapping_running"])
+        self.assertEqual(result.state, SystemState.IDLE)
+
+    def test_mapping_never_replaces_existing_map(self):
+        a, state = self._mapping()
+        output = Path(state.config.save_dir)
+        output.mkdir()
+        (output / "test.pcd").write_bytes(b"previous map")
+        a._call_service.side_effect = self._export
+        self.assertFalse(a.stop_mapping("1", "session1", "demo").feedback)
+        self.assertEqual((output / "test.pcd").read_bytes(), b"previous map")
+        a.mapping_manager.stop.assert_not_called()
 
     def test_service_clients_do_not_share_action_callback_group(self):
         import ast

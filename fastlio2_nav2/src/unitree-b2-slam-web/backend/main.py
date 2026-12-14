@@ -12,7 +12,7 @@ import uuid
 from models import (
     Node, Edge, PoseInput, NavigationTarget, NavigationTargets,
     WaypointsFile, Feedback, NavigationTask, CurrentPosition, TopologyMap,
-    MappingConfig, RelocalizationConfig, NavigationConfig,
+    MappingConfig, MappingStopRequest, RelocalizationConfig, NavigationConfig,
     MapInfo, MapCatalogConfig, MapSelection,
     CompositeNavigationTarget, CompositeTopology, CompositeTopologyCreate,
     TopologyTeachTarget, TopologyTeachConfirm, TopologyTeachSession
@@ -178,10 +178,10 @@ async def start_mapping(config: MappingConfig = MappingConfig()):
 
 
 @app.post("/api/mapping/stop", response_model=Feedback, tags=["Mapping"])
-async def stop_mapping():
+async def stop_mapping(request: MappingStopRequest):
     """停止建图并保存地图 (Command: 4)"""
     seq = ros_backend._generate_seq()
-    return ros_backend.stop_mapping(seq)
+    return ros_backend.stop_mapping(seq, request.session_id, request.map_name)
 
 
 # ==================== 重定位接口 ====================

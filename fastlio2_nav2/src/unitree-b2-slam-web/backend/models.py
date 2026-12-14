@@ -287,6 +287,12 @@ class MapSelection(BaseModel):
     map_name: str
 
 
+class MappingStopRequest(BaseModel):
+    """Compare the operator's snapshot with the live launch before saving."""
+    session_id: str = Field(min_length=1, max_length=64)
+    map_name: str = Field(min_length=1)
+
+
 class MappingConfig(BaseModel):
     """建图配置"""
     pcdmap_index: List[int] = Field(default_factory=list, description="点云地图索引列表 (sequence<unsigned short>)")

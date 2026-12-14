@@ -1003,9 +1003,10 @@ class ROS2Adapter:
             return self._create_feedback(seq, False, f"Failed to select map: {str(e)}")
         self.selected_map_name = str(info["name"])
         self.selected_map_path = Path(str(info["pcd_path"]))
-        self.last_map_name = self.selected_map_name
-        self.last_map_dir = self.selected_map_path.parent
-        self.last_map_path = self.selected_map_path
+        if self.mapping_manager.current_state() is None:
+            self.last_map_name = self.selected_map_name
+            self.last_map_dir = self.selected_map_path.parent
+            self.last_map_path = self.selected_map_path
         return self._create_feedback(
             seq,
             True,
@@ -1172,6 +1173,7 @@ class ROS2Adapter:
     # 建图接口
     # ============================================================
 
+    @_serialized_navigation_lifecycle
     def start_mapping(self, seq: str, config: Optional[MappingConfig] = None) -> Feedback:
         """
         Web 点击“开始建图”时调用。
@@ -1179,11 +1181,16 @@ class ROS2Adapter:
         后端启动 pgo_g1.launch.py，并让该 launch 根据参数决定是否启动 FAST-LIO 和 RViz。
         """
         config = config or MappingConfig()
+        if self.mapping_manager.current_state() is not None:
+            return self._create_feedback(seq, False, "Stop mapping before starting another mapping.")
         if self.relocalization_manager.current_state() is not None:
             return self._create_feedback(seq, False, "Stop relocalization before starting mapping.")
         if self.navigation_manager.current_state() is not None:
             return self._create_feedback(seq, False, "Stop navigation before starting mapping.")
-        external_nodes = self._find_existing_ros_nodes(["/localizer/localizer_node", "/topo_nav_node"])
+        conflicts = ["/localizer/localizer_node", "/topo_nav_node", "/pgo/pgo_node"]
+        if config.use_lio:
+            conflicts.append("/fastlio2/lio_node")
+        external_nodes = self._find_existing_ros_nodes(conflicts)
         if external_nodes:
             return self._create_feedback(
                 seq,
@@ -1192,9 +1199,10 @@ class ROS2Adapter:
             )
         try:
             map_name, save_dir = self._resolve_map_dir(config.map_name, config.save_root, config.save_dir)
-            save_dir.mkdir(parents=True, exist_ok=True)
+            if map_name in (".", "..") or (save_dir.exists() and any(save_dir.iterdir())):
+                raise ValueError("Use a new map directory")
+            save_dir.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
-            self.state = SystemState.ERROR
             return self._create_feedback(seq, False, f"Invalid mapping save target: {str(e)}")
 
         launch_config = MappingLaunchConfig(
@@ -1211,16 +1219,15 @@ class ROS2Adapter:
         try:
             state = self.mapping_manager.start(launch_config)
         except Exception as e:
-            self.state = SystemState.ERROR
             return self._create_feedback(seq, False, f"Failed to start mapping launch: {str(e)}")
 
+        self.last_map_name = map_name
         self._set_operation_context(
             "mapping", config.robot_profile, state.log_path,
             lio=state.config.lio_config_file, pgo=state.config.pgo_config_file)
         self.state = SystemState.MAPPING
         viz = state.viz
         map_path = self._global_map_path(save_dir, state.global_map_name)
-        self.last_map_name = map_name
         self.last_map_dir = save_dir
         self.last_map_path = map_path
         details = {
@@ -1252,53 +1259,86 @@ class ROS2Adapter:
             details,
         )
 
-    def stop_mapping(self, seq: str) -> Feedback:
-        """
-        Web 点击“停止建图”时调用。
-        先调用 /pgo/save_maps 保存到本次建图目录，再关闭建图 launch 进程组。
-        """
-        state = self.mapping_manager.current_state()
-        save_success = True
-        save_message = "No mapping launch is running."
-        save_dir = None
-        map_path = None
-        if state is not None:
-            save_dir = Path(state.config.save_dir)
-            map_path = self._global_map_path(save_dir, state.global_map_name)
-            try:
-                save_dir.mkdir(parents=True, exist_ok=True)
-                request = SaveMaps.Request()
-                request.file_path = str(save_dir)
-                request.save_patches = state.config.save_patches
-                response = self._call_service(self.save_maps_client, request, "/pgo/save_maps", timeout_sec=12.0)
-                save_success = bool(response.success)
-                save_message = str(response.message)
-            except Exception as e:
-                save_success = False
-                save_message = str(e)
+    @staticmethod
+    def _verify_mapping_export(directory: Path, state) -> None:
+        # PGO can report success with an empty cloud or a failed PCL write.
+        path = directory / state.global_map_name
+        with path.open("rb") as stream:
+            header = {}
+            for _ in range(32):
+                fields = stream.readline(4096).decode("ascii").split()
+                if fields:
+                    header[fields[0]] = fields[1:]
+                    if fields[0] == "DATA":
+                        break
+            points = int(header["POINTS"][0])
+            sizes = list(map(int, header["SIZE"]))
+            counts = list(map(int, header.get("COUNT", ["1"] * len(sizes))))
+            stride = sum(size * count for size, count in zip(sizes, counts))
+            if (header.get("DATA") != ["binary"] or points <= 0 or stride <= 0
+                    or len(sizes) != len(counts) or not {"x", "y", "z"} <= set(header["FIELDS"])
+                    or path.stat().st_size < stream.tell() + points * stride):
+                raise ValueError("Empty or incomplete PGO binary PCD")
+        if state.config.save_patches:
+            with (directory / "poses.txt").open() as poses:
+                count = 0
+                for count, line in enumerate(poses, 1):
+                    patch = f"{count - 1}.pcd"
+                    if (len(line.split()) != 8 or line.split()[0] != patch
+                            or (directory / "patches" / patch).stat().st_size == 0):
+                        raise ValueError("Incomplete PGO patches")
+                if not count:
+                    raise ValueError("Missing PGO poses")
 
-        result = self.mapping_manager.stop()
-        self.state = SystemState.IDLE if save_success else SystemState.ERROR
-        if not result.was_running:
-            return self._create_feedback(seq, True, "No mapping launch is running.")
-        details = {
-            "pid": result.pid,
-            "log_path": result.log_path,
-            "save_success": save_success,
-            "save_message": save_message,
-            "save_dir": str(save_dir) if save_dir else None,
-            "map_path": str(map_path) if map_path else None,
-        }
-        if save_success and map_path is not None:
-            self.last_map_path = map_path
-            self.last_map_dir = save_dir
-            self.last_map_name = state.config.map_name
-        return self._create_feedback(
-            seq,
-            save_success,
-            f"Mapping launch stopped, pid={result.pid}. Save: {save_message}. Log: {result.log_path}",
-            details,
-        )
+    def _export_mapping(self, state, save_dir: Path) -> str:
+        # Timeout does not cancel a ROS service. Each attempt has a distinct
+        # staging path, so a late write cannot replace a retry or enter the catalog.
+        staging = save_dir.parent / ".mapping-pending" / uuid.uuid4().hex
+        staging.mkdir(parents=True)
+        request = SaveMaps.Request()
+        request.file_path = str(staging)
+        request.save_patches = state.config.save_patches
+        response = self._call_service(self.save_maps_client, request, "/pgo/save_maps", timeout_sec=12.0)
+        if not response.success:
+            raise RuntimeError(response.message)
+        self._verify_mapping_export(staging, state)
+        staging.rename(save_dir)  # Same filesystem. Fails if the target is nonempty.
+        state.saved = True
+        return str(response.message)
+
+    @_serialized_navigation_lifecycle
+    def stop_mapping(self, seq: str, session_id: str, map_name: str) -> Feedback:
+        """Compare and save/stop under the same lock as start and stop_all."""
+        state = self.mapping_manager.current_state()
+        context = self.operation_context or {}
+        if (state is None or not session_id or context.get("operation") != "mapping"
+                or context.get("session_id") != session_id or state.config.map_name != map_name):
+            return self._create_feedback(seq, False, "Mapping target changed; no action taken.")
+
+        save_dir = Path(state.config.save_dir)
+        map_path = self._global_map_path(save_dir, state.global_map_name)
+        details = dict(pid=state.pid, log_path=state.log_path, map_name=map_name,
+                       save_dir=str(save_dir), map_path=str(map_path))
+        try:
+            if not state.saved:
+                details["save_message"] = self._export_mapping(state, save_dir)
+            else:
+                self._verify_mapping_export(save_dir, state)
+                details["save_message"] = "Export already verified."
+            result = self.mapping_manager.stop()
+            if not result.was_running or result.pid != state.pid:
+                raise RuntimeError("Mapping launch exited unexpectedly")
+        except Exception as error:
+            running = self.mapping_manager.current_state() is state
+            self.state = SystemState.MAPPING if running else SystemState.ERROR
+            details.update(save_success=state.saved, mapping_running=running, save_message=str(error))
+            phase = "stop" if state.saved else "save"
+            return self._create_feedback(seq, False, f"Mapping {phase} failed: {error}", details)
+
+        self.state = SystemState.IDLE
+        self.last_map_name, self.last_map_dir, self.last_map_path = map_name, save_dir, map_path
+        details.update(save_success=True, mapping_running=False)
+        return self._create_feedback(seq, True, f"Mapping launch stopped, pid={state.pid}.", details)
 
     # ============================================================
     # 重定位接口
@@ -3564,6 +3604,7 @@ class ROS2Adapter:
             "index": latest.index if latest else "",
             "feedback": latest.feedback if latest else int(FeedbackStatus.SUCCESS),
             "notice": latest.notice if latest else "ROS backend is running.",
+            "mapping_guarded_stop": True,
             "mapping_running": self.mapping_manager.current_state() is not None,
             "relocalization_running": self.relocalization_manager.current_state() is not None,
             "navigation_running": self.navigation_manager.current_state() is not None,

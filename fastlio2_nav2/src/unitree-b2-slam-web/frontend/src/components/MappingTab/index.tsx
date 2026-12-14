@@ -114,6 +114,10 @@ export default function MappingTab({ active = true }: MappingTabProps) {
     [maps, selectedMapName]
   );
   const mappingRunning = Boolean(mappingStatus?.mapping_running);
+  const session = mappingStatus?.operation_context;
+  const stopSession = mappingRunning && mappingStatus?.mapping_guarded_stop &&
+    session?.operation === 'mapping' ? session.session_id : undefined;
+  const stopMap = mappingStatus?.last_map_name;
   const worldHealth = mappingStatus?.visualization_health?.world;
   const liveView = useLiveRosView(active && mappingRunning, 600);
 
@@ -265,12 +269,13 @@ export default function MappingTab({ active = true }: MappingTabProps) {
   };
 
   const handleStopMapping = async () => {
-    if (stopPendingRef.current) { return; }
+    if (pendingRef.current || stopPendingRef.current || !stopSession || !stopMap) { return; }
+    if (!window.confirm(`确认保存并停止建图「${stopMap}」？会话 ${stopSession}`)) { return; }
     stopPendingRef.current = true;
     setStopping(true);
     setError(null);
     try {
-      const response = await mappingAPI.stop();
+      const response = await mappingAPI.stop(stopSession, stopMap);
       setFeedback(response.data);
       if (response.data.feedback === 1) { clearAllCachedPreviews(); }
       await loadMappingStatus();
@@ -298,10 +303,10 @@ export default function MappingTab({ active = true }: MappingTabProps) {
               {loading ? <CircularProgress size={20} /> : <RefreshIcon />}
             </IconButton>
           </Tooltip>
-          <Button variant="outlined" startIcon={<StopIcon />} onClick={handleStopMapping} disabled={stopping}>
-            停止建图
+          <Button variant="outlined" startIcon={<StopIcon />} onClick={handleStopMapping} disabled={writing || stopping || !stopSession || !stopMap}>
+            {stopping ? '正在保存…' : '保存并停止建图'}
           </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate} disabled={loading || writing || stopping}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate} disabled={loading || writing || stopping || mappingRunning || !mappingStatus?.mapping_guarded_stop}>
             新建地图
           </Button>
         </Stack>

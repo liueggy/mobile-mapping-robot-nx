@@ -135,6 +135,7 @@ export interface SystemStatus {
   index: string;
   feedback: number;
   notice: string;
+  mapping_guarded_stop?: boolean;
   mapping_running: boolean;
   relocalization_running: boolean;
   navigation_running?: boolean;
