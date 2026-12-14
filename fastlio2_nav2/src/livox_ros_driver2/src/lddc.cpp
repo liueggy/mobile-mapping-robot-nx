@@ -166,6 +166,16 @@ void Lddc::PollingLidarPointCloudData(uint8_t index, LidarDevice *lidar) {
   }
 
   while (!lds_->IsRequestExit() && !QueueIsEmpty(p_queue)) {
+#ifdef BUILDING_ROS2
+    // Keep the lazy publisher discoverable even while discarding packets.
+    // Advance the reader without copying the point vector or building a message.
+    if (output_type_ == kOutputToRos &&
+        (transfer_format_ == kPointCloud2Msg || transfer_format_ == kLivoxCustomMsg) &&
+        cloud_demand_[use_multi_topic_ ? index : 0].Idle(*GetCurrentPublisher(index))) {
+      QueuePopUpdate(p_queue);
+      continue;
+    }
+#endif
     if (kPointCloud2Msg == transfer_format_) {
       PublishPointcloud2(p_queue, index);
     } else if (kLivoxCustomMsg == transfer_format_) {
@@ -502,6 +512,13 @@ void Lddc::PublishImuData(LidarImuDataQueue& imu_data_queue, const uint8_t index
     return;
   }
 
+#ifdef BUILDING_ROS2
+  // Always drain the IMU queue, independent of point cloud demand.
+  if (output_type_ == kOutputToRos &&
+      imu_demand_[use_multi_topic_ ? index : 0].Idle(*GetCurrentImuPublisher(index))) {
+    return;
+  }
+#endif
   ImuMsg imu_msg;
   uint64_t timestamp;
   InitImuMsg(imu_data, imu_msg, timestamp);
