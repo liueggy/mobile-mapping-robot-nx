@@ -38,6 +38,12 @@ def generate_launch_description():
         executable='livox_ros_driver2_node',
         name='livox_lidar_publisher',
         output='screen',
+        # On a headless NX, the last SSH logout can unlink Fast DDS shared
+        # memory used by this long-lived publisher. Use UDP for this node only.
+        # Respect a profile explicitly selected by the operator.
+        additional_env={} if os.getenv('FASTRTPS_DEFAULT_PROFILES_FILE') else {
+            'FASTRTPS_DEFAULT_PROFILES_FILE': os.path.join(cur_config_path, 'livox_udp.xml')
+        },
         parameters=livox_ros2_params
         )
 
