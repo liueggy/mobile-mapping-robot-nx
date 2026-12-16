@@ -9,16 +9,22 @@ Scan Context 回环候选搜索，并用 ICP 验证回环约束。该包同时�
 ros2 launch pgo pgo_g1.launch.py
 ros2 launch pgo pgo_go2.launch.py
 ros2 launch pgo pgo_a2.launch.py
+ros2 launch pgo pgo_diff_car.launch.py
 ```
 
-三个 launch 分别加载 `config/pgo_g1.yaml`、`config/pgo_go2.yaml` 和
+前三个 launch 分别加载 `config/pgo_g1.yaml`、`config/pgo_go2.yaml` 和
 `config/pgo_a2.yaml`。也可以通过 `pgo_config_file` 选择 `pgo/config` 下的其他配置文件。
 A2 launch 当前默认 `use_sim_time=false`，直接连接真实 MID360 时不再依赖 `/clock`；只有仿真或
 回放明确提供仿真时钟时才传 `use_sim_time:=true`。
 
 ## 回环检测模式
 
-PGO YAML 使用一个模式参数控制回环候选来源：
+Diff_Car 的 `pgo_diff_car.launch.py` 默认加载 `config/pgo_diff_car.yaml`，使用模式 `1`。
+室内重复布局容易让外观相似的远处点云通过匹配。该模式只在估计位置周围 2 m 内寻找历史关键帧，
+再用 ICP 验证。长路线累计漂移超出搜索半径时可能漏检，扩大范围前应使用对应场地录包复测。
+启动日志应显示 `loop_detection_mode=1`，接受的回环应标为 `position_only`。
+
+A2、G1 和 Go2 的模式示例如下。
 
 ```yaml
 loop_detection_mode: 3

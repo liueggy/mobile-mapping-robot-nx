@@ -217,6 +217,17 @@ class BringupContractTest(unittest.TestCase):
         self.assertEqual(_default_text(args["robot_profile"]), "diff_car")
         self.assertEqual(_default_text(args["start_bridge"]), "false")
 
+    def test_diff_car_mapping_defaults_to_position_loops(self):
+        pgo = PACKAGE_ROOT.parent / "pgo"
+        launch = _load_launch_module(pgo / "launch/pgo_diff_car.launch.py")
+        args = _launch_arguments(launch.generate_launch_description())
+        filename = _default_text(args["pgo_config_file"])
+        self.assertEqual(filename, "pgo_diff_car.yaml")
+        config = yaml.safe_load((pgo / "config" / filename).read_text())
+        self.assertEqual(config["loop_detection_mode"], 1)
+        self.assertGreater(config["loop_search_radius"], 0)
+        self.assertLessEqual(config["loop_search_radius"], 2.0)
+
     def test_diff_car_rejects_unitree_bridge_or_missing_supervisor(self):
         from unitree_navigation_bringup import profile_validation
         profile_validation.validate_requested_components(True, False, False, robot_profile="diff_car")

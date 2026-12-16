@@ -92,7 +92,8 @@ class MappingProcessManagerTest(unittest.TestCase):  # 覆盖建图 launch 管�
             self.assertFalse(state.recovery_dir.exists())
 
         command_text = created_commands[0][0][2]  # bash -lc 的第三个参数是真实命令文本。
-        self.assertIn("ros2 launch pgo pgo_diff_car.launch.py", command_text)  # 确认启动 G1 PGO launch。
+        self.assertIn("ros2 launch pgo pgo_diff_car.launch.py", command_text)
+        self.assertIn("pgo_config_file:=pgo_diff_car.yaml", command_text)
         self.assertIn("rviz:=false", command_text)  # 确认默认关闭本机 RViz，显示交给前端。
         self.assertEqual(state.pid, 1234)  # 确认保存了建图进程 pid。
         self.assertEqual(state.config.map_name, "demo")  # 确认记录了前端传入的地图名。

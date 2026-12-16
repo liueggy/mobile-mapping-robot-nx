@@ -19,7 +19,7 @@ key_pose_delta_deg: 10             # 关键帧角度阈值，单位度；越小�
 key_pose_delta_trans: 0.5          # 关键帧位移阈值，单位m；越小地图更细但后端更重，越大可能漏掉拐角细节。
 
 # ================= 回环检测与修正 (抢救劈叉地图的核心) =================
-loop_detection_mode: 3            # 0关闭；1仅位置；2仅Scan Context；3两路独立ICP并交叉核对，同一/相近目标优先接受，冲突拒绝。
+loop_detection_mode: 1            # Diff_Car 室内建图按位置筛选历史帧，再用 ICP 验证，避免仅凭相似场景跨区域闭环。
 scan_context_max_radius: 40.0      # 描述子使用的最大水平半径，单位m；直接复用当前关键帧body_cloud。
 scan_context_distance_threshold: 0.15 # Scan Context候选阈值；越小越严格，候选最终仍必须通过下面的ICP阈值。
 loop_search_radius: 2.0            # 回环候选搜索半径，单位m；越大更容易找回旧位置但误匹配候选更多。
